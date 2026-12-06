@@ -9,7 +9,6 @@ ScrollPing watches manga, manhwa and novel aggregator sites and pings you on Tel
 ![python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![telegram](https://img.shields.io/badge/bot-@ScrollPingBot-26A5E4?logo=telegram&logoColor=white)
 ![database](https://img.shields.io/badge/database-Supabase-3ECF8E?logo=supabase&logoColor=white)
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [How it works](#how-it-works) · [The bot](#the-bot) · [Sites](#supported-sites) · [Quick start](#quick-start) · [Docs](#documentation) · [Roadmap](#roadmap)
 
@@ -341,6 +340,17 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 - [ ] Playwright for JavaScript-rendered or Cloudflare-protected sites
 - [ ] Web app as the main control hub (admin view for the owner, each user sees only their own data), sign-up through Telegram
 
-## License
+## License and use
 
-MIT, see [LICENSE](LICENSE).
+**Copyright © 2026 Hrithik Vishwakarma. All rights reserved.**
+
+ScrollPing is **not open source**. The source code, documentation, design and the ScrollPing name belong to the owner. They are visible here so the project can be read and evaluated, and nothing in this repository grants a license to use them.
+
+Without the owner's prior written permission, you may not:
+
+- copy, modify or redistribute the code, documentation or design, in whole or in part;
+- run it as your own service, or host your own copy of it;
+- present it, or anything derived from it, as your own work;
+- use the ScrollPing name or branding.
+
+Reading and evaluating the project is welcome. To ask for permission, contact the owner through the GitHub profile.
