@@ -9,4 +9,4 @@ This is the text the bot shows in `/start` (to new users) and `/help`, kept here
 - After you delete your account, your Telegram id is kept for **about a day**, so that you cannot sign up again straight away.
 - Telegram ids that were **banned** for abuse are kept so they cannot come back.
 
-Questions or abuse reports: contact@example.com
+Questions or abuse reports: contact.scrollping@gmail.com

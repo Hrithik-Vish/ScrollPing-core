@@ -202,7 +202,7 @@ def esc(value):
 
 # The address people are told to write to about abuse and questions (SA-007).
 # PLACEHOLDER: replace it with the real address before the public launch. It is the only place the address is set.
-CONTACT_EMAIL = "contact@example.com"
+CONTACT_EMAIL = "contact.scrollping@gmail.com"
 
 PRIVACY_NOTE = (
     "<b>Your data</b>\n"
