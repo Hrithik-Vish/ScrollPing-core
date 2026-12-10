@@ -1,6 +1,6 @@
 # bot.py — Telegram command handler
 
-**Status:** built and live (Dec 2026): `/start`, `/add`, `/list`, `/remove`, `/status`, `/stop`, `/help`, `/cancel`, duplicate adds, pausing, deleting and re-creating an account. The V1 burn-in added the two-level `/list`, per-novel alert timing, `/settings`, the early-access account question after `/add`, HTML-mode output, and titles instead of slugs. The security work added registration control and the hidden `/admin` command (see [Registration control and /admin](#registration-control-and-admin-sa-003-sa-004)), database-enforced follow limits, a global rate limit and quieter logs. Covered by [[pytest]] (`tests/test_bot.py`, 241 tests; `tests/test_bot_database.py`, 83; `tests/test_health.py`, 10). Deployment to Render is set up, see [[deployment]].
+**Status:** built and live (Dec 2026): `/start`, `/add`, `/list`, `/remove`, `/status`, `/stop`, `/feedback`, `/help`, `/cancel`, duplicate adds, pausing, deleting and re-creating an account. The V1 burn-in added the two-level `/list`, per-novel alert timing, `/settings`, the early-access account question after `/add`, HTML-mode output, and titles instead of slugs. The security work added registration control and the hidden `/admin` command (see [Registration control and /admin](#registration-control-and-admin-sa-003-sa-004)), database-enforced follow limits, a global rate limit and quieter logs. Covered by [[pytest]] (`tests/test_bot.py`, 241 tests; `tests/test_bot_database.py`, 83; `tests/test_health.py`, 10). Deployment to Render is set up, see [[deployment]].
 
 ## Purpose
 The people-facing half of ScrollPing. [[main]] runs on a schedule and only *sends* alerts ([[telegramMessenger]]); `bot.py` is a separate, always-running process that *receives* commands so people can sign up and manage the novels they follow without anyone touching the database by hand.
@@ -17,8 +17,9 @@ Run it with `python -m src.bot` (needs `TELEGRAM_BOT_TOKEN` and the three `SUPAB
 | `/remove` | A flat list of your novels as buttons; tap one, confirm with "Yes, remove". |
 | `/status` | A flat list; tap one, pick `reading`, `completed`, `left` or `on hiatus`. Only `reading` sends notifications, and the picker says so. |
 | `/stop` | Menu: **Pause notifications**, **Delete my account and data** (asks a second time), or Cancel. |
+| `/feedback` | Buttons **Bug**, **Idea**, **Request a website**, **Other** and **Cancel**; after a category the bot waits for one text message (up to 1000 characters, text only, 10 minutes) and stores it in a separate database. At most 3 a day, counted from 00:00 UTC. Full details in [[feedback]]. |
 | `/help` | Command list and supported sites. |
-| `/cancel` | Abandons a half-finished `/add`. |
+| `/cancel` | Abandons a half-finished `/add` or `/feedback`. |
 
 Anything else gets a short hint: plain text without `/add` ("send /add first"), non-text messages ("I only understand text"), unknown commands.
 
@@ -34,7 +35,7 @@ Replies: added, already following, total limit reached (the user's own limit, 50
 ## Layout
 - **Plain helpers** (no Telegram objects, no I/O): `process_add` (returns an `AddOutcome`: text, done, and the tier question's site and labels), `esc` / `fmt`, the view builders (`hub_view`, `site_view`, `novel_view`, `timing_view`, `settings_view`, `tier_keyboard`), `group_by_site`, `chapter_label`, `is_unseen`, `sites_text`, `parse_uuid`. This is what most tests hit.
 - **Handlers** are thin: they call [[database]] and [[novel_links]]. Blocking database calls run through `asyncio.to_thread` so one slow query cannot freeze the bot for everybody.
-- **`MESSAGES`** at the top holds every user-facing text, so the wording can be rewritten in one place.
+- **`MESSAGES`** at the top holds every user-facing text, so the wording can be rewritten in one place. The `/feedback` flow keeps its logic in `src/feedback.py` ([[feedback]]); `bot.py` only has the handlers (`cmd_feedback`, `handle_feedback_choice`, `handle_feedback_text`) and the group-1 guard `drop_feedback_wait_on_command`, which ends a feedback in progress when any command arrives.
 - **HTML mode and escaping.** `build_application` sets `Defaults(parse_mode=HTML)`, so every message is HTML. Every value that is not literal text goes through `fmt()` (template values) or `esc()` (`& < >`), so a title like `<b>&"` can never become markup, and a test feeds hostile text through every template. Button labels are plain text and need no escaping.
 - **`build_application(token, rules)`** wires everything and is what the tests inspect; `main()` configures logging, starts the health server when `HEALTH_PORT` or `PORT` is set (a bad value fails fast with a message naming the variable) and calls `run_polling`.
 - **Lifecycle:** `post_init` publishes the command menu (a failure there is logged, not fatal) and marks the bot as running for `/health`; `post_shutdown` clears it.
@@ -54,6 +55,7 @@ All buttons go through one router, `on_callback`. Telegram allows 64 bytes of ca
 | `st:<id>`, `ss:<id>:<n>` | show the status choices / set status number `n` (index into `reading, completed, left, on hiatus`) |
 | `rm:<id>` / `ry:<id>` | ask to remove / confirmed remove |
 | `stop:pause`, `stop:delete`, `stop:deleteyes` | the `/stop` menu |
+| `fb:<b\|i\|w\|o>`, `fb:x` | `/feedback`: pick a category (bug, idea, website request, other) / cancel |
 | `no`, `close` | cancel ("nothing changed"), delete the message |
 
 `<id>` is a subscription id and `<web>` a website id. The router checks every id is a valid uuid. Anything naming a **subscription** must be present in the caller's own list, and the database functions filter on the user id again (the secret key bypasses RLS, so that second filter is the real guard). Anything naming a **website** must be a real site that has early access (`get_website_domain` and the rules file), so a forged button cannot write a tier row for an arbitrary site. Timing and tier values are checked against fixed lists before any write. Editing a message to the same content ("message is not modified") is ignored, not an error.
@@ -83,7 +85,7 @@ All buttons go through one router, `on_callback`. Telegram allows 64 bytes of ca
 - Alert timing is only offered for sites that publish unlock times (asurascans today). Hive and vortex alert everyone immediately with an "early access" badge.
 
 ## Related notes
-[[novel_links]] · [[ratelimiter]] · [[database]] · [[scheduling]] · [[telegramMessenger]] · [[main]] · [[schema]] · [[deployment]] · [[pytest]]
+[[feedback]] · [[novel_links]] · [[ratelimiter]] · [[database]] · [[scheduling]] · [[telegramMessenger]] · [[main]] · [[schema]] · [[deployment]] · [[pytest]]
 
 ## Registration control and /admin (SA-003, SA-004)
 - **Who may register.** `/start` for a new Telegram id calls [[database]].`register_user`: it asks `registration_check` (banned, cooldown after a self-deletion, closed, invite code, full) and only then creates the auth user. A banned person gets the same text as a closed site, so a ban is not revealed. An existing user is never asked. The database trigger repeats the hard rules at insert time, so two people racing for the last slot cannot both get it. The settings are in `app_state` and change with `/admin`, no deploy.

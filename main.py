@@ -5,7 +5,7 @@ import sys
 import traceback
 from datetime import datetime, timezone
 from src import admin
-from src import database, heartbeat
+from src import database, feedback, heartbeat
 from src.safelog import log_failure, safe_error
 from src import fetching
 from src import parsing
@@ -346,8 +346,15 @@ def run_admin_tasks(rules, now):
         return
     if not admin.digest_due(now, last_sent):
         return
+    # the feedback numbers cover the time since the last digest; None (never sent, or unreadable) means the last 24 hours
+    try:
+        feedback_numbers = feedback.fetch_digest(admin.parse_utc(last_sent))
+    except Exception as error:                      # fetch_digest does not raise; this keeps the digest safe if that ever changes
+        print(f"admin: the feedback numbers could not be read: {safe_error(error)}")
+        feedback_numbers = {"unreachable": True}
     text = admin.build_digest(database.fetch_site_health_rows(), database.queue_stats(), now, rules,
-                              user_counts=database.get_user_counts(), novel_counts=database.novel_counts_by_site())
+                              user_counts=database.get_user_counts(), novel_counts=database.novel_counts_by_site(),
+                              feedback=feedback_numbers)
     result = telegramMessenger.send_admin(admin_ids, text)
     if result["delivered"] > 0:
         stored = database.set_app_state(admin.DIGEST_STATE_KEY, now.isoformat())
