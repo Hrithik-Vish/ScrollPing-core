@@ -11,8 +11,9 @@ Commands
     /remove    pick a novel to stop following
     /status    pick a novel to change its reading status
     /stop      pause notifications, or delete your account and data
+    /feedback  send a bug report, an idea or a website request (3 a day; its own database, see feedback.py)
     /help      command list and supported sites
-    /cancel    abandon a half-finished /add
+    /cancel    abandon a half-finished /add or /feedback
 
 Layout
     * Handlers are thin: they call database.py (all DB access) and novel_links.py (link
@@ -30,6 +31,7 @@ Layout
 Callback data (all well under Telegram's 64 bytes; <id> is a subscription id, <web> a website id):
     hub  site:<web>  nov:<id>  m:<id> (old /list buttons)  tim:<id>  tset:<id>:<d|e|w>
     tier:<web>:<s|m>  tog:<web>  st:<id>  ss:<id>:<n>  rm:<id>  ry:<id>  stop:<action>  no  close
+    fb:<b|i|w|o>  (feedback category)  fb:x  (cancel feedback)
 Every one that names a subscription re-checks it belongs to the caller; every one that names a
 website re-checks it is a real site that has early access.
 """
@@ -59,7 +61,7 @@ from telegram.ext import (
     filters,
 )
 
-from src import admin, botadmin, database, novel_links, safelog
+from src import admin, botadmin, database, feedback, novel_links, safelog
 from src.health import STATUS, start_health_server
 from src.ratelimiter import TokenBucketLimiter
 from src.telegramMessenger import get_token
@@ -85,7 +87,9 @@ BOT_COMMANDS = [
     ("remove", "Stop following a novel"),
     ("status", "Change a reading status"),
     ("stop", "Pause or delete your account"),
+    ("feedback", "Send feedback or request a website"),
     ("help", "Help and supported sites"),
+    ("cancel", "Cancel what you were doing"),
 ]
 
 # alert timing choices: callback code -> stored value (None = follow the site tier)
@@ -110,6 +114,7 @@ MESSAGES = {
         "/remove - stop following a novel\n"
         "/status - change a reading status\n"
         "/stop - pause notifications or delete your account\n"
+        "/feedback - send feedback or request a website\n"
         "/cancel - cancel what you were doing"
     ),
     "sites_header": "Supported websites:",
@@ -181,7 +186,47 @@ MESSAGES = {
     "reg_cooldown": "You deleted your account recently. Please try again a bit later.",
     "reg_error": "I could not sign you up just now. Please try again in a moment.",
     "generic_error": "Something went wrong on my side. Please try again in a moment.",
+    "feedback_menu": (
+        "\U0001F4AC <b>Send feedback</b>\n"
+        "You can send up to {cap} a day (the count resets at 00:00 UTC). What is it about?"
+    ),
+    "feedback_prompt_bug": (
+        "Describe the bug: what you did and what went wrong. Text only, up to {limit} characters.\n"
+        "Send /cancel to stop."
+    ),
+    "feedback_prompt_idea": "Tell me your idea. Text only, up to {limit} characters.\nSend /cancel to stop.",
+    "feedback_prompt_request_website": (
+        "Send the link of the website you want me to support, starting with https://. You can add a note too. "
+        "Text only, up to {limit} characters.\nSend /cancel to stop."
+    ),
+    "feedback_prompt_other": "Write your message. Text only, up to {limit} characters.\nSend /cancel to stop.",
+    "feedback_saved": "Thank you, I got your feedback!",
+    "feedback_limit": (
+        "You have already sent {cap} feedbacks today, which is the limit. You can send more after 00:00 UTC."
+    ),
+    "feedback_empty": "Please write your message.",
+    "feedback_too_long": "That is too long: {length} characters, and the limit is {limit}. Please send a shorter version.",
+    "feedback_no_link": "I could not find a link. Please include the website's full link, starting with https://.",
+    "feedback_bad_link": "That link does not look like a website address. Please send the full link, for example https://example.com.",
+    "feedback_already_supported": "{domain} is already supported! Send /add and paste a novel link from it. Send another website link, or /cancel.",
+    "feedback_save_failed": "I could not save that just now. Please send it again in a moment.",
+    "feedback_unavailable": "Feedback is not available right now. Please try again later.",
+    "feedback_expired": "That feedback session timed out. Send /feedback to start again.",
 }
+
+# the reason an Outcome from feedback.process_submit carries -> the message that answers it
+FEEDBACK_REPLY = {
+    "saved": "feedback_saved",
+    "limit_reached": "feedback_limit",
+    "empty": "feedback_empty",
+    "too_long": "feedback_too_long",
+    "no_link": "feedback_no_link",
+    "bad_link": "feedback_bad_link",
+    "already_supported": "feedback_already_supported",
+    "save_failed": "feedback_save_failed",
+    "unavailable": "feedback_unavailable",
+}
+FEEDBACK_LABELS = {"bug": "Bug", "idea": "Idea", "request_website": "Request a website", "other": "Other"}
 
 ADD_FAILURE_REASONS = ("empty", "too_long", "not_a_link", "unsupported_site", "not_a_novel_link", "bad_slug")
 
@@ -206,8 +251,10 @@ CONTACT_EMAIL = "contact.scrollping@gmail.com"
 
 PRIVACY_NOTE = (
     "<b>Your data</b>\n"
-    "I store your Telegram id, the novels you follow and your settings. I do not store your name, your messages "
-    "or your phone number.\n"
+    "I store your Telegram id, the novels you follow and your settings. I do not store your name or your phone "
+    "number.\n"
+    "If you send feedback with /feedback, I keep the message (up to 1000 characters) but not your Telegram id: it is "
+    "removed from the message at the end of the day you send it (00:00 UTC).\n"
     "/stop deletes everything. After you delete your account I keep your Telegram id for about a day, so you "
     "cannot sign up again straight away. Ids that were banned for abuse are kept so they cannot come back.\n"
     "Questions or abuse reports: {contact}"
@@ -649,6 +696,11 @@ async def reply_to_link(update, context, user, text):
 
 
 async def on_text(update, context):
+    state = context.user_data.get("awaiting_feedback")
+    if state is not None:
+        await handle_feedback_text(update, context, state)
+        return
+
     if not context.user_data.get("awaiting_link"):
         await update.effective_message.reply_text(MESSAGES["add_usage_hint"])
         return
@@ -677,9 +729,136 @@ async def cmd_admin(update, context):
 
 
 async def cmd_cancel(update, context):
-    was_waiting = context.user_data.pop("awaiting_link", False)
+    was_waiting = bool(context.user_data.pop("awaiting_link", False))
+    if context.user_data.pop("awaiting_feedback", None) is not None:
+        was_waiting = True
     forget_user_data(context, update.effective_user.id)
     await update.effective_message.reply_text(MESSAGES["cancelled"] if was_waiting else MESSAGES["nothing_to_cancel"])
+
+
+# --------------------------------------------------------------------------
+# /feedback (the logic and its own database are in feedback.py)
+# --------------------------------------------------------------------------
+
+def feedback_keyboard():
+    """The category buttons, two to a row, then Cancel. Callback data: fb:<code>, fb:x."""
+    buttons = [InlineKeyboardButton(FEEDBACK_LABELS[category], callback_data=f"fb:{code}")
+               for code, category in feedback.CATEGORY_CODES.items()]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([InlineKeyboardButton("Cancel", callback_data="fb:x")])
+    return InlineKeyboardMarkup(rows)
+
+
+def feedback_cancel_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Cancel", callback_data="fb:x")]])
+
+
+async def feedback_used_today(telegram_id):
+    """How many feedbacks the person sent today, or None when the feedback database cannot answer."""
+    if not feedback.ready():
+        return None
+    try:
+        return await run_db(feedback.used_today, telegram_id)
+    except feedback.FeedbackError as error:
+        logger.warning("feedback database not reachable: %s", safelog.safe_error(error))
+        return None
+
+
+async def cmd_feedback(update, context):
+    user = await require_user(update, context)
+    if user is None:
+        return
+    used = await feedback_used_today(update.effective_user.id)
+    if used is None:
+        await update.effective_message.reply_text(MESSAGES["feedback_unavailable"])
+        return
+    if used >= feedback.DAILY_CAP:
+        await update.effective_message.reply_text(fmt("feedback_limit", cap=feedback.DAILY_CAP))
+        return
+
+    # a half-finished /add or an older /feedback is dropped: the next text is for what the person picks now
+    context.user_data.pop("awaiting_link", None)
+    context.user_data.pop("awaiting_feedback", None)
+    await update.effective_message.reply_text(fmt("feedback_menu", cap=feedback.DAILY_CAP),
+                                              reply_markup=feedback_keyboard())
+
+
+async def handle_feedback_choice(query, update, context, code):
+    """A tap on one of the category buttons (fb:<code>) or on Cancel (fb:x). The cap is checked again here, because
+    the menu may have been sitting in the chat for a while."""
+    if code == "x":
+        context.user_data.pop("awaiting_feedback", None)
+        forget_user_data(context, update.effective_user.id)
+        await edit(query, MESSAGES["cancelled"])
+        return
+
+    category = feedback.CATEGORY_CODES.get(code)
+    if category is None:
+        await edit(query, MESSAGES["not_found"])
+        return
+    used = await feedback_used_today(update.effective_user.id)
+    if used is None:
+        await edit(query, MESSAGES["feedback_unavailable"])
+        return
+    if used >= feedback.DAILY_CAP:
+        await edit(query, fmt("feedback_limit", cap=feedback.DAILY_CAP))
+        return
+
+    context.user_data.pop("awaiting_link", None)
+    context.user_data["awaiting_feedback"] = feedback.start_wait(category)
+    await edit(query, fmt(f"feedback_prompt_{category}", limit=feedback.MAX_FEEDBACK_LEN), feedback_cancel_keyboard())
+
+
+async def handle_feedback_text(update, context, state):
+    """The text a person sends after picking a category. Every failure that the person can fix by sending again keeps
+    them waiting, and every such message restarts the ten minutes."""
+    telegram_id = update.effective_user.id
+    if feedback.wait_expired(state):
+        context.user_data.pop("awaiting_feedback", None)
+        forget_user_data(context, telegram_id)
+        await update.effective_message.reply_text(MESSAGES["feedback_expired"])
+        return
+
+    user = await require_user(update, context)
+    if user is None:
+        context.user_data.pop("awaiting_feedback", None)
+        forget_user_data(context, telegram_id)
+        return
+
+    outcome = await run_db(feedback.process_submit, telegram_id, state["category"], update.effective_message.text,
+                           context.application.bot_data["rules"])
+    if outcome.done:
+        context.user_data.pop("awaiting_feedback", None)
+        forget_user_data(context, telegram_id)
+    else:
+        context.user_data["awaiting_feedback"] = feedback.start_wait(state["category"])
+    await update.effective_message.reply_text(fmt(FEEDBACK_REPLY[outcome.reason], **outcome.values))
+
+
+async def anonymize_feedback(telegram_id):
+    """After an account is deleted: remove the person's Telegram id from their feedback. Best effort, because the
+    account is already gone and the nightly job removes every id by the next day anyway."""
+    if telegram_id is None or not feedback.database_configured():
+        return
+    try:
+        await run_db(feedback.anonymize, telegram_id)
+    except feedback.FeedbackError as error:
+        logger.warning("could not anonymize feedback after an account deletion: %s", safelog.safe_error(error))
+
+
+async def drop_feedback_wait_on_command(update, context):
+    """Runs after the command's own handler (group 1): any command ends a feedback in progress, so a text sent later
+    is never taken for feedback by mistake (a new /feedback shows its menu and waits for a category again). It looks in
+    application.user_data without creating an entry for people who are not waiting (SA-016 f)."""
+    user = update.effective_user
+    message = update.effective_message
+    text = (message.text or "") if message is not None else ""
+    if user is None or not text.startswith("/"):
+        return
+    store = getattr(context.application, "user_data", None)
+    data = store.get(user.id) if store is not None else None
+    if data is not None and data.pop("awaiting_feedback", None) is not None and not data:
+        forget_user_data(context, user.id)
 
 
 async def send_picker(update, context, prefix, header):
@@ -804,6 +983,10 @@ async def on_callback(update, context):
 
     if action == "stop":
         await handle_stop_action(query, user, parts[1] if len(parts) > 1 else "")
+        return
+
+    if action == "fb":
+        await handle_feedback_choice(query, update, context, parts[1] if len(parts) > 1 else "")
         return
 
     if action == "hub":
@@ -945,6 +1128,7 @@ async def handle_stop_action(query, user, action):
 
     elif action == "deleteyes":
         await run_db(database.delete_user_account, user["id"])
+        await anonymize_feedback(user.get("telegram_user_id"))
         await edit(query, MESSAGES["stop_deleted"])
 
     else:
@@ -1018,12 +1202,15 @@ def build_application(token, rules):
     application.add_handler(CommandHandler("status", cmd_status))
     application.add_handler(CommandHandler("stop", cmd_stop))
     application.add_handler(CommandHandler("cancel", cmd_cancel))
+    application.add_handler(CommandHandler("feedback", cmd_feedback))
     application.add_handler(CommandHandler("admin", cmd_admin))            # not in BOT_COMMANDS on purpose
     application.add_handler(CallbackQueryHandler(on_callback))
 
     application.add_handler(MessageHandler(filters.COMMAND, on_unknown_command))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     application.add_handler(MessageHandler(filters.UpdateType.MESSAGE & ~filters.TEXT & ~filters.COMMAND, on_non_text))
+    # group 1 runs after the command's own handler above (group 0)
+    application.add_handler(MessageHandler(filters.COMMAND, drop_feedback_wait_on_command), group=1)
 
     application.add_error_handler(on_error)
     return application

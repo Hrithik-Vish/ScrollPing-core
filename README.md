@@ -94,7 +94,8 @@ Each title links to the chapter and link previews are off. The lock badge is wor
 | `/remove` | Pick a novel to stop following |
 | `/status` | Set a novel to `reading`, `completed`, `left` or `on hiatus` (only `reading` sends alerts) |
 | `/stop` | Pause notifications, or delete your account and data |
-| `/help`, `/cancel` | Help and supported sites; abandon a half-finished `/add` |
+| `/feedback` | Send a bug report, an idea, a website request or a message (3 a day); stored in a separate database, without your Telegram id after the day you sent it |
+| `/help`, `/cancel` | Help and supported sites; abandon a half-finished `/add` or `/feedback` |
 
 A new novel starts as "not seen on the site's updates yet": the next scraper run that sees it on the site's latest-updates page records the chapter and sends the first alert. Links are parsed, never fetched: the site and slug are read from the URL, so `…/comics/nano-machine-ab39de10/chapter/1` and `…/comics/nano-machine/chapter/1` both follow `nano-machine`.
 
@@ -140,6 +141,7 @@ ScrollPing/
 │   ├── telegramMessenger.py   # build_message, send_all (queue delivery), send_admin
 │   ├── bot.py                 # Telegram command handler: long polling, menus, buttons
 │   ├── botadmin.py            # the /admin command: registration mode, cap, bans, status
+│   ├── feedback.py            # /feedback: checks, keyed hash, calls to the separate feedback database
 │   ├── novel_links.py         # pasted link -> (site, slug); title helpers; pure
 │   ├── ratelimiter.py         # per-user token bucket for incoming messages
 │   ├── safelog.py             # keeps tokens, ids and exception text out of logs
@@ -188,6 +190,8 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 | `SUPABASE_SECRET_KEY` | scraper and bot | service key, bypasses RLS: **server-side only**, never in a client |
 | `TELEGRAM_BOT_TOKEN` | alerts and the bot | from BotFather |
 | `ADMIN_TELEGRAM_USER_IDS` | admin alerts, the digest and `/admin` | comma-separated Telegram ids; empty switches all three off (the bot service needs it too) |
+| `FEEDBACK_SUPABASE_URL`, `FEEDBACK_SUPABASE_SECRET_KEY` | optional: `/feedback` (bot) and the digest's feedback section (scraper) | the separate feedback Supabase project; see [`docs/feedback.md`](docs/feedback.md) |
+| `FEEDBACK_HASH_SALT` | optional: `/feedback` (bot only) | long random secret (16+ characters) for the website-request guard; never a GitHub secret, never changed later |
 | `HEARTBEAT_URL` | optional | https URL of a dead-man's-switch monitor, pinged after each clean scraper run |
 | `TELEGRAM_CHAT_ID`, `SMOKE_USER_ID`, `SMOKE_NOVEL_ID` | manual smoke tests only | your own chat id; a real user id and novel id |
 
@@ -305,7 +309,7 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 | Topic | Where |
 |---|---|
 | Scraper pipeline | [`docs/main.md`](docs/main.md), [`docs/fetching.md`](docs/fetching.md), [`docs/parsing.md`](docs/parsing.md), [`docs/scheduling.md`](docs/scheduling.md) |
-| Telegram | [`docs/bot.md`](docs/bot.md), [`docs/telegramMessenger.md`](docs/telegramMessenger.md), [`docs/novel_links.md`](docs/novel_links.md), [`docs/ratelimiter.md`](docs/ratelimiter.md) |
+| Telegram | [`docs/bot.md`](docs/bot.md), [`docs/feedback.md`](docs/feedback.md), [`docs/telegramMessenger.md`](docs/telegramMessenger.md), [`docs/novel_links.md`](docs/novel_links.md), [`docs/ratelimiter.md`](docs/ratelimiter.md) |
 | Admin and monitoring | [`docs/admin.md`](docs/admin.md), [`docs/safelog.md`](docs/safelog.md) |
 | Database | [`docs/schema.md`](docs/schema.md), [`docs/database.md`](docs/database.md), [`docs/migrations/`](docs/migrations) |
 | Running it | [`docs/deployment.md`](docs/deployment.md), [`docs/release-process.md`](docs/release-process.md), [`docs/burnin.md`](docs/burnin.md) |

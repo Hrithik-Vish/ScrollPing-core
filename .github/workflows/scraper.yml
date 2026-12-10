@@ -35,7 +35,7 @@ jobs:
   scrape:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The four secrets live in this GitHub Environment, which only the main branch may use (Settings > Environments >
+    # The secrets live in this GitHub Environment, which only the main branch may use (Settings > Environments >
     # production > Deployment branches: main only). A run started on any other ref cannot read them (SA-011).
     environment: production
     steps:
@@ -64,3 +64,7 @@ jobs:
           # the dead-man's switch (SA-027): an https URL of an external monitor, pinged when a run finishes cleanly.
           # Optional: leave the secret undefined and nothing is sent.
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+          # /feedback's own Supabase project: the daily digest reads the feedback counts from it. Optional: leave the secrets
+          # undefined and the digest simply has no feedback section. (The bot's salt is never needed here.)
+          FEEDBACK_SUPABASE_URL: ${{ secrets.FEEDBACK_SUPABASE_URL }}
+          FEEDBACK_SUPABASE_SECRET_KEY: ${{ secrets.FEEDBACK_SUPABASE_SECRET_KEY }}

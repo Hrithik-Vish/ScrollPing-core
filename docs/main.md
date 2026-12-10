@@ -67,7 +67,7 @@ The claim → send loop described in step 10, including the early stop after a p
 **`run_admin_tasks(rules, now)`** (step 11)
 - No admin ids (`ADMIN_TELEGRAM_USER_IDS` empty) → one printed line, nothing else.
 - Alerts: for every site the database reports as failing 3+ runs and not yet reported, send [[admin]].`build_alert` to every admin. A site is marked reported only if **at least one admin received it**, so an undelivered alert is tried again next run.
-- Digest: read the "last sent" marker; if [[admin]].`digest_due` says it is time, build and send it, and store the marker **only after a successful delivery**. If the marker cannot be read the digest is skipped (a database blip must not cause a duplicate); alerts, which come first, are unaffected.
+- Digest: read the "last sent" marker; if [[admin]].`digest_due` says it is time, read the feedback numbers since the previous digest ([[feedback]].`fetch_digest`: `None` without configuration, an "unreachable" marker when the feedback database cannot answer, never an exception), build and send it, and store the marker **only after a successful delivery**. If the marker cannot be read the digest is skipped (a database blip must not cause a duplicate); alerts, which come first, are unaffected.
 
 **`retry(func, max_attempts, *args)`**
 Generic wrapper: calls `func`, and on any exception sleeps 5 seconds and tries again, up to `max_attempts`. Returns `[]` after the last failure. It can only retry something that raises, which is why [[fetching]].`fetch_html` raises on temporary failures.

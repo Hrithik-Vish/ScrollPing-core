@@ -86,10 +86,12 @@ def test_the_scrape_job_runs_in_the_production_environment():
     assert body.index("environment: production") < body.index("steps:")        # a job-level setting
 
 
-def test_the_four_secrets_and_the_optional_heartbeat_are_passed_as_environment_variables_only():
+def test_the_secrets_are_passed_as_environment_variables_only():
     body = text(".github/workflows/scraper.yml")
     used = sorted(set(re.findall(r"secrets\.([A-Z_]+)", body)))
-    assert used == ["ADMIN_TELEGRAM_USER_IDS", "HEARTBEAT_URL", "SUPABASE_SECRET_KEY", "SUPABASE_URL", "TELEGRAM_BOT_TOKEN"]
+    assert used == ["ADMIN_TELEGRAM_USER_IDS", "FEEDBACK_SUPABASE_SECRET_KEY", "FEEDBACK_SUPABASE_URL", "HEARTBEAT_URL",
+                    "SUPABASE_SECRET_KEY", "SUPABASE_URL", "TELEGRAM_BOT_TOKEN"]
+    assert "FEEDBACK_HASH_SALT" not in body                    # the salt belongs to the bot only
     for name in used:
         assert re.search(rf"^\s+{name}: \$\{{\{{ secrets\.{name} \}}\}}\s*$", body, re.M), name
 

@@ -729,15 +729,18 @@ def test_application_wires_the_gate_first_and_all_commands():
     commands = set()
     for handler in application.handlers[0]:
         commands |= set(getattr(handler, "commands", []))
-    assert commands == {"start", "help", "add", "list", "settings", "remove", "status", "stop", "cancel", "admin"}
+    assert commands == {"start", "help", "add", "list", "settings", "remove", "status", "stop", "cancel", "feedback",
+                        "admin"}
     assert isinstance(application.bot_data["limiter"], TokenBucketLimiter)
     assert application.bot_data["rules"] is RULES
 
 
 def test_the_published_command_menu_matches_real_commands():
     menu = {name for name, description in bot.BOT_COMMANDS}
-    assert menu <= {"start", "help", "add", "list", "settings", "remove", "status", "stop", "cancel"}
+    assert menu <= {"start", "help", "add", "list", "settings", "remove", "status", "stop", "cancel", "feedback"}
     assert "settings" in menu
+    assert "feedback" in menu
+    assert bot.BOT_COMMANDS[-1][0] == "cancel"                      # /cancel is a permanent entry, placed last
 
 
 # ------------------------------------------------------------------ logging must never leak the token
