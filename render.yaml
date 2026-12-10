@@ -25,3 +25,9 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: FEEDBACK_SUPABASE_URL      # /feedback's own database; all three feedback keys are optional, and without them
+        sync: false                     # /feedback says it is not available (see docs/feedback.md)
+      - key: FEEDBACK_SUPABASE_SECRET_KEY
+        sync: false
+      - key: FEEDBACK_HASH_SALT         # a long random secret (16+ characters); never change it once users have requested sites
+        sync: false

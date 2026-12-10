@@ -143,10 +143,89 @@ def novel_ceiling_lines(novel_counts, rules=None):
     return lines
 
 
-def build_digest(site_rows, queue_stats, now, rules=None, user_counts=None, novel_counts=None):
+# The feedback section (docs/feedback.md): the four categories in the order the owner reads them, with a small picture each.
+FEEDBACK_CATEGORIES = (
+    ("bug", "\U0001F41E", "Bugs"),
+    ("request_website", "\U0001F310", "Website requests"),
+    ("idea", "\U0001F4A1", "Ideas"),
+    ("other", "\U0001F4DD", "Other"),
+)
+FEEDBACK_TOP_WEBSITES = 3
+MAX_DOMAIN_SHOWN = 60
+MAX_DIGEST_LEN = 4000                  # Telegram's hard limit is 4096 and send_admin sends one message, never several
+
+
+def _whole(value):
+    """A count as a whole number, or 0 when it is missing or not a number."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _feedback_numbers(feedback):
+    """{category: (open, closed, received)} from feedback_digest()'s dict; anything missing or malformed counts as 0."""
+    categories = feedback.get("categories") if isinstance(feedback.get("categories"), dict) else {}
+    numbers = {}
+    for key, _, _ in FEEDBACK_CATEGORIES:
+        row = categories.get(key) if isinstance(categories.get(key), dict) else {}
+        numbers[key] = (_whole(row.get("open")), _whole(row.get("closed")), _whole(row.get("received")))
+    return numbers
+
+
+def feedback_short_lines(feedback):
+    """The one-line form of the feedback section, for the rare digest that would otherwise be too long for one Telegram
+    message (many failing sites at once). Same rules as feedback_lines for the not-configured and unreachable cases."""
+    if not feedback or feedback.get("unreachable"):
+        return feedback_lines(feedback)
+    numbers = _feedback_numbers(feedback)
+    opened = sum(values[0] for values in numbers.values())
+    received = sum(values[2] for values in numbers.values())
+    if opened == 0 and received == 0:
+        return ["", "\U0001F4AC <b>Feedback</b>: nothing new, nothing open"]
+    return ["", f"\U0001F4AC <b>Feedback</b>: {opened} open to review, {received} received today (details in the feedback database)"]
+
+
+def feedback_lines(feedback):
+    """The digest lines for the feedback section, starting with the blank line that separates it from what comes before.
+    feedback: None when the feedback database is not configured (nothing is shown), {"unreachable": True} when it could
+    not be read (one clear line, so the owner knows what to look at first), else feedback_digest()'s dict:
+    {"categories": {name: {"open", "closed", "received"}}, "top_websites": [{"domain", "count"}]}.
+    Nothing new and nothing open collapses to one line; the open count is bold when there is something to review."""
+    if not feedback:
+        return []
+    title = "\U0001F4AC <b>Feedback</b>"
+    if feedback.get("unreachable"):
+        return ["", title,
+                "\u26A0\uFE0F The feedback database is unreachable (check the feedback Supabase project: a free project "
+                "pauses after a week without activity)"]
+
+    numbers = _feedback_numbers(feedback)
+    if all(opened == 0 and received == 0 for opened, _, received in numbers.values()):
+        return ["", f"{title}: nothing new, nothing open"]
+
+    lines = ["", title]
+    for key, picture, label in FEEDBACK_CATEGORIES:
+        opened, closed, received = numbers[key]
+        lines += ["", f"{picture} <b>{esc(label)}</b>",
+                  f"\u2022 {f'<b>{opened}</b>' if opened else '0'} open to review",
+                  f"\u2022 {closed} closed",
+                  f"\u2022 {received} received today"]
+
+    sites = []
+    for item in feedback.get("top_websites") if isinstance(feedback.get("top_websites"), list) else []:
+        if isinstance(item, dict) and isinstance(item.get("domain"), str) and item["domain"].strip():
+            sites.append((item["domain"].strip(), _whole(item.get("count"))))
+    if sites:
+        lines += ["", "\U0001F525 <b>Top requested websites</b>"]
+        for number, (domain, count) in enumerate(sites[:FEEDBACK_TOP_WEBSITES], start=1):
+            shown = domain if len(domain) <= MAX_DOMAIN_SHOWN else domain[:MAX_DOMAIN_SHOWN - 1] + "\u2026"
+            lines.append(f"{number}. {esc(shown)} \u00B7 {count} {'request' if count == 1 else 'requests'}")
+    return lines
+
+
+def build_digest(site_rows, queue_stats, now, rules=None, user_counts=None, novel_counts=None, feedback=None):
     """The daily digest text. site_rows: fetch_site_health_rows() rows; queue_stats: queue_stats() or None;
     user_counts: get_user_counts() or None (no users line then); novel_counts: novel_counts_by_site() or None (a warning
-    line only for a site close to NOVEL_CEILING_PER_SITE). A paused sending switch is shown at the top."""
+    line only for a site close to NOVEL_CEILING_PER_SITE); feedback: see feedback_lines (the last section, nothing without
+    it). A paused sending switch is shown at the top."""
     lines = [f"\U0001F4CA <b>ScrollPing daily digest</b> \u00B7 {esc(format_ist(now))} IST", ""]
     if user_counts and user_counts.get("sending_paused"):
         lines.append("\u23F8 <b>Sending is PAUSED</b>: alerts are queueing but not being sent (/admin resume to start again)")
@@ -181,4 +260,7 @@ def build_digest(site_rows, queue_stats, now, rules=None, user_counts=None, nove
             f"banned ids {esc(user_counts.get('banned_ids', 0))}"
         )
     lines.extend(novel_ceiling_lines(novel_counts, rules))
-    return "\n".join(lines)
+    text = "\n".join(lines + feedback_lines(feedback))
+    if len(text) > MAX_DIGEST_LEN:
+        text = "\n".join(lines + feedback_short_lines(feedback))     # never let this section push the digest past one message
+    return text

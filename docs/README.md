@@ -14,6 +14,7 @@ Notes on each part of the project, written to be read in any order. The [project
 | Who is alerted when (early access, tiers, due times) | [scheduling](scheduling.md) |
 | How messages are built, split, sent and retried | [telegramMessenger](telegramMessenger.md) |
 | The Telegram commands, registration control and `/admin` | [bot](bot.md) |
+| How `/feedback` works, and its separate database | [feedback](feedback.md) |
 | How a pasted link becomes a site and a slug | [novel_links](novel_links.md) |
 | The per-user and global rate limits | [ratelimiter](ratelimiter.md) |
 | Admin alerts, the daily digest, site health | [admin](admin.md) |
@@ -26,7 +27,7 @@ Notes on each part of the project, written to be read in any order. The [project
 
 ## SQL migrations
 
-[`migrations/`](migrations) holds every migration with its rollback and its test script. Apply them in order, then run `grant_test.sql` and `schema_checks.sql` (an empty result means pass).
+[`migrations/`](migrations) holds every migration with its rollback and its test script. Apply them in order, then run `grant_test.sql` and `schema_checks.sql` (an empty result means pass). These are for the main database; the separate feedback database has its own set in [`migrations/feedback/`](migrations/feedback) (see [feedback](feedback.md)).
 
 | File | What it adds |
 |---|---|

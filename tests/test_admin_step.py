@@ -210,3 +210,87 @@ def test_the_digest_works_without_queue_numbers(world):
 
 # ---------------------------------------------------------------- inside run()
 
+
+# ---------------------------------------------------------------- the feedback section (docs/feedback.md)
+
+YESTERDAY = "2026-11-09T18:05:10+00:00"                                     # a marker that makes today's digest due
+FEEDBACK = {"categories": {"bug": {"open": 2, "closed": 1, "received": 1},
+                           "request_website": {"open": 0, "closed": 0, "received": 0},
+                           "idea": {"open": 0, "closed": 0, "received": 0},
+                           "other": {"open": 0, "closed": 0, "received": 0}},
+            "top_websites": []}
+
+
+@pytest.fixture
+def fetched(world, monkeypatch):
+    """Replaces the feedback read; records every `since` it was asked for. result: what the read returns (or raises)."""
+    state = {"calls": [], "result": FEEDBACK}
+
+    def fetch_digest(since=None):
+        state["calls"].append(since)
+        if isinstance(state["result"], Exception):
+            raise state["result"]
+        return state["result"]
+
+    monkeypatch.setattr(main.feedback, "fetch_digest", fetch_digest)
+    return state
+
+
+def test_the_digest_ends_with_the_feedback_section_when_the_feedback_database_answers(world, fetched):
+    world["last_digest"] = YESTERDAY
+    go()
+    text = world["sent"][0][1]
+    assert text.index("Users") if "Users" in text else True
+    assert "\U0001F4AC <b>Feedback</b>" in text and "\U0001F41E <b>Bugs</b>" in text
+    assert "\u2022 <b>2</b> open to review\n\u2022 1 closed\n\u2022 1 received today" in text
+    assert text.index("Feedback") > text.index("Last 24h")                    # after the queue numbers
+
+
+def test_the_feedback_numbers_cover_the_time_since_the_last_digest(world, fetched):
+    world["last_digest"] = YESTERDAY
+    go()
+    assert fetched["calls"] == [datetime(2026, 11, 9, 18, 5, 10, tzinfo=timezone.utc)]
+
+
+@pytest.mark.parametrize("marker", [None, "not a time"])
+def test_with_no_readable_marker_the_feedback_read_covers_the_default_window(world, fetched, marker):
+    world["last_digest"] = marker
+    go()
+    assert fetched["calls"] == [None] and world["sent"]
+
+
+def test_without_a_feedback_database_the_digest_has_no_feedback_section(world, fetched):
+    fetched["result"] = None
+    world["last_digest"] = YESTERDAY
+    go()
+    assert world["sent"] and "Feedback" not in world["sent"][0][1]
+
+
+def test_an_unreachable_feedback_database_is_reported_in_the_digest_and_the_digest_is_still_sent(world, fetched):
+    fetched["result"] = {"unreachable": True}
+    world["last_digest"] = YESTERDAY
+    go()
+    text = world["sent"][0][1]
+    assert "The feedback database is unreachable" in text and "1 site healthy" in text
+    assert world["state_writes"] and world["state_writes"][0][0] == "last_digest_sent_at"
+
+
+def test_a_feedback_read_that_raises_never_stops_the_digest(world, fetched, capsys):
+    fetched["result"] = RuntimeError("boom")
+    world["last_digest"] = YESTERDAY
+    go()
+    assert "The feedback database is unreachable" in world["sent"][0][1]
+    assert world["state_writes"]
+    assert "admin: the feedback numbers could not be read" in capsys.readouterr().out
+
+
+def test_the_feedback_database_is_not_read_when_no_digest_is_due(world, fetched):
+    world["last_digest"] = "2026-11-10T18:05:10+00:00"                  # already sent today
+    go()
+    assert fetched["calls"] == [] and world["sent"] == []
+
+
+def test_the_feedback_database_is_not_read_when_the_marker_cannot_be_read(world, fetched):
+    world["state_error"] = RuntimeError("db blip")
+    go()
+    assert fetched["calls"] == [] and world["sent"] == []
