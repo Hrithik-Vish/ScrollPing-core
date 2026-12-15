@@ -1,0 +1,35 @@
+{
+  "url": "https://comix.li/",
+  "parser": "comix",
+  "mode": "json_in_html",
+  "display_name": "Comix",
+  "base_url": "https://comix.li",
+  "novel_link_patterns": [
+    "^/title/(?P<slug>[^/-]+)(?:-[^/]*)?(?:/.*)?$"
+  ],
+  "link_tier": 2,
+  "max_chapter_jump": 100,
+  "message_profile": "recent_list",
+  "json_source": {
+    "script_selector": "script#initial-data",
+    "list_path": [
+      "queries",
+      {
+        "key_where": {
+          "startswith": "[\"manga\",\"list\",",
+          "contains": [
+            "\"scope\":\"hot\"",
+            "\"chapter_updated_at\":\"desc\"",
+            "\"page\":1"
+          ]
+        }
+      },
+      "items"
+    ],
+    "slug_field": "hid",
+    "title_field": "title",
+    "chapter_field": "latestChapter",
+    "title_url_field": "url",
+    "age_text_field": "chapterUpdatedAtFormatted"
+  }
+}

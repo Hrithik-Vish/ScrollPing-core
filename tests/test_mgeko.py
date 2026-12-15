@@ -8,6 +8,7 @@
 import json
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -15,7 +16,7 @@ from src import parsing
 
 ROOT = Path(__file__).resolve().parent.parent
 MGEKO_URL = "https://www.mgeko.cc/jumbo/manga/"
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))[MGEKO_URL]
+RULES = load_site_rules()[MGEKO_URL]
 
 
 def li(href, chapter, title="Some Title"):

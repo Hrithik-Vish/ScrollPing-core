@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from telegram.error import BadRequest
 
@@ -13,7 +14,7 @@ from src import parsing
 from src import telegramMessenger as tm
 
 NOW = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
-RULES = json.loads((Path(__file__).resolve().parent.parent / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 ASURA = "https://asurascans.com/"
 MANHUA = "https://manhuaplus.top/"
 COMIX = "https://comix.li/"
@@ -255,7 +256,7 @@ def test_the_rules_file_gives_each_new_site_its_wording_flags():
 
 
 def test_the_docs_copy_of_the_rules_is_identical():
-    docs = json.loads((Path(__file__).resolve().parent.parent / "docs" / "site_parse_rules.json").read_text(encoding="utf-8"))
+    docs = load_site_rules()
     assert docs == RULES
 
 

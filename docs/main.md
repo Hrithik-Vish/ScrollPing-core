@@ -10,7 +10,7 @@ Runs one full cycle: gather what changed on every tracked site → decide who mu
 ## `run()` — execution flow
 1. **Log gate.** [[database]].`insert_scraper_logs()` → `(status, row_id)`. If `status` is `False`: print a message and `sys.exit(1)`; nothing else runs.
 2. **Queue maintenance.** `maintain_queue()` gives back rows a dead run left in `sending` for over 30 minutes, cancels rows whose subscription is no longer `reading`, and expires rows more than 24 hours overdue. Fail-soft: a failure is printed and the run continues.
-3. **Config.** `fetch_websites()`, load `site_parse_rules.json` **once**, run [[parsing]].`validate_rules` and print each problem (the run still continues; a broken site fails on its own).
+3. **Config.** `fetch_websites()`, load `the site files in sites/` **once**, run [[parsing]].`validate_rules` and print each problem (the run still continues; a broken site fails on its own).
 4. **Per-site loop.** `finding_updated_novels(...)` returns one **result object** per site (see `process_website`).
 5. **Site health.** First `fetch_site_health_rows()` reads every site's row as it was before this run (fail-soft, `[]` on error). Then, for every site that was not `skipped`, `record_site_result(site_id, status, error, fallback=...)` (fail-soft; failures are only counted, and the database's answer is kept). `fallback` is the site's `fallback_run` flag (see [[parsing]], link tiers) and is only sent for sites that use link tiers. Finally `admin.site_events(...)` works out what the admin should hear about at once (a sustained fallback, the first run of held jumps, the all-clear after a reported failure); a problem there only prints one line and gives no events.
 6. **Titles.** All sites' `title_updates` go to `sync_novel_titles` in one call. It never touches `updated_at` (decision D4: a title sync must not keep a dead novel alive past the 97-day cleanup).
@@ -92,7 +92,7 @@ Generic wrapper: calls `func`, and on any exception sleeps 5 seconds and tries a
 - Bugs found in review and fixed over time: `update_novels_table` wrote every novel three times (missing `break`); `retry()` never retried `fetch_html`; a site without `segment_count` crashed the run; hive and vortex also link `…/chapter-425#comment-18624`, whose fragment used to end up in the chapter URL (fragments are now dropped when items are parsed).
 
 ## Related notes
-[[database]] · [[fetching]] · [[parsing]] · [[scheduling]] · [[admin]] · [[telegramMessenger]] · [[bot]] · [[schema]] · [[pytest]] · [[site_parse_rules.json]]
+[[database]] · [[fetching]] · [[parsing]] · [[scheduling]] · [[admin]] · [[telegramMessenger]] · [[bot]] · [[schema]] · [[pytest]] · `sites/*.json`
 
 ## The sending switch
 `dispatch_queue` first reads `sending_paused_state()`. Only `False` lets it claim and send; `True` (the admin ran `/admin pause`) and `None` (the switch could not be read) both send nothing that run and print one line. Scraping, queueing and the health rows are unaffected. Queue rows that wait more than 24 hours past due expire as always, so a pause longer than a day drops those alerts.

@@ -1,4 +1,20 @@
-# parsing.py
+# parsing (the `src/parsers/` package)
+
+## Layout
+```
+src/parsers/
+  __init__.py      parse_page(), classify_site(), and re-exports
+  _common.py       helpers every parser shares: chapter validation, slugs, same-site check, link tiers
+  _registry.py     finds the per-site files below; parser_for(rules) picks one
+  _validate.py     validate_rules()
+  engines/         the shared machinery, one module per mode: html_links, li_block, json_in_html
+  asura.py hivetoons.py kunmanga.py vortexscans.py mgeko.py manhuaplus.py flamecomics.py comix.py tappytoon.py
+sites/             one JSON file per site: "url" + its rules; _order.json is the order users see
+src/sites.py       load_rules() -> {url: rules}
+src/parsing.py     old module name, only re-exports src.parsers
+```
+A site's rules choose its parser with `"parser": "<file name>"`. Each site file has `run(soup, html, rules, stats, now, diagnostics) -> (items, titles)`; most just call their engine, and that file is where a site's own quirks go when its front end changes. `asura.py` holds a real parser (the astro island). Rules without a `parser` key (ad-hoc rules in tests) get the engine of their `mode`, as before.
+Adding a site = `sites/<name>.json` + `src/parsers/<name>.py` + one line in `sites/_order.json`. Removing one = delete the two files and the order line. `tests/test_site_layout.py` checks that the files, the order list and the parsers agree.
 
 ## Purpose
 Turns a site's raw HTML into **what the pipeline needs to know**: which chapters are on the page, which novel each belongs to, what the novel is called, and whether the chapter is locked (and until when). Everything here is pure: HTML text and a rules dict in, plain data out. No network and no database; the only time input is the `now` argument of `parse_page` (used for the release check of `json_in_html` sites; tests pass a fixed one).
@@ -75,8 +91,8 @@ The chapter columns are `numeric(7,2)`, so the database cannot hold a number abo
 ## `validate_rules(rules)` → list of problem strings (empty = fine)
 Checked at the start of every run (problems are printed, not fatal) and by a test against the real file: mode known; `display_name`; `base_url` an http(s) URL; every regex compiles and `chapter_regex` has a capture group; `novel_link_patterns` have a named group `slug`; every CSS selector compiles (with `soupsieve`); a title source exists (`title_selector`, `title_field` or `lock_detection.fields.title`); `lock_detection` and `lock_badge` are not both set; `lock_detection` needs `type`, `list_key`, the `chapter` and `is_locked` fields, a public URL or slug field, and `tier_labels` for `standard` and `member`; `lock_badge` needs `locked_class` and `marker_selector`; li-block sites need their selectors and either a template with `{slug}` and `{chapter}` or `chapter_url_from`; `json_in_html` sites need a complete `json_source` (selector that compiles, 1 to 12 valid `list_path` steps, the field names, a token template with only `{slug}` and `{token}`) and `link_tier`, and may not use `lock_detection` or `lock_badge`; `link_tier` must be 1, 2 or 3 and needs the matching source for tiers 1 and 2; `title_url_template` holds `{slug}` and no other field; `max_chapter_jump` a whole number of at least 1; `fetch_pages` a complete weekday map on the site's own host and a `days_back` from 0 to 6; `show_chapter_number` a boolean; `message_profile` one of `recent_list`, `release_only`. MangaDex (`json`) is accepted as a placeholder.
 
-## `site_parse_rules.json` — field reference
-One entry per site, keyed by the **exact** `websites.web_domain_name` string (copy-pasted from the browser, never hand-typed). The root file is the source of truth; `docs/site_parse_rules.json` is a copy for the notes (a test checks they are identical). The order of the entries is the order sites are listed to users.
+## Site rules (`sites/<name>.json`) — field reference
+One file per site; its `url` is the **exact** `websites.web_domain_name` string (copy-pasted from the browser, never hand-typed) and the key everything else uses. `sites/_order.json` lists the files in the order sites are shown to users. `parser` (optional) names the file in `src/parsers/` that reads the page.
 
 | Field | Used by | Meaning |
 |---|---|---|

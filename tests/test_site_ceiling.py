@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -17,7 +18,7 @@ from src import admin, database
 pytestmark = pytest.mark.live_admin_state          # these tests use the real novel_counts_by_site
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 NOW = dt.datetime(2026, 12, 5, 18, 5, tzinfo=dt.timezone.utc)
 HIVE, ASURA = "https://hivetoons.org/", "https://asurascans.com/"
 CEILING = admin.NOVEL_CEILING_PER_SITE

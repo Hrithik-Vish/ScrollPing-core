@@ -1,0 +1,13 @@
+{
+  "url": "https://www.kunmanga.online/",
+  "parser": "kunmanga",
+  "mode": "html",
+  "display_name": "KunManga",
+  "segment_count": 3,
+  "chapter_regex": "chapter[/-](\\d+(\\.\\d+)?)",
+  "base_url": "https://www.kunmanga.online",
+  "novel_link_patterns": [
+    "^/manga/(?P<slug>[^/]+)(?:/.*)?$"
+  ],
+  "title_selector": ".post-title a, h5.widget-title a"
+}

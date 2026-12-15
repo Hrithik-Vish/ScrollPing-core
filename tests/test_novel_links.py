@@ -3,11 +3,12 @@
 import json
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 from src import novel_links
 
-RULES = json.loads((Path(__file__).resolve().parent.parent / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 
 ASURA = "https://asurascans.com/"
 HIVE = "https://hivetoons.org/"

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -12,7 +13,7 @@ from src import database
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 NOW = datetime(2026, 11, 9, 20, 0, tzinfo=timezone.utc)                 # before the fixture's unlock times
 ASURA, HIVE = "https://asurascans.com/", "https://hivetoons.org/"
 

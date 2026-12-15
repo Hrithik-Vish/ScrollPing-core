@@ -1,6 +1,5 @@
 import time
 import re
-import json
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -11,6 +10,7 @@ from src import fetching
 from src import outages
 from src import parsing
 from src import scheduling
+from src import sites
 from src import telegramMessenger
 from src.novel_links import clean_title
 from telegram.error import InvalidToken
@@ -535,11 +535,10 @@ def run():
     site_id = [item['id'] for item in websites_list]
     web_url = [item['web_domain_name'] for item in websites_list]
 
-    with open('site_parse_rules.json', 'r') as file:
-        site_parse_rules = json.load(file)
+    site_parse_rules = sites.load_rules()
     problems = parsing.validate_rules(site_parse_rules)
     for problem in problems:
-        print(f"site_parse_rules.json: {problem}")
+        print(f"sites/: {problem}")
 
     # 4
     results = finding_updated_novels(site_id, web_url, site_parse_rules)

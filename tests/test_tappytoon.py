@@ -11,6 +11,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from bs4 import BeautifulSoup
 
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 URL = "https://www.tappytoon.com/"
 BASE = "https://www.tappytoon.com"
-ALL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+ALL_RULES = load_site_rules()
 RULES = ALL_RULES[URL]
 NOW = datetime(2026, 12, 11, 20, 25, 33, tzinfo=timezone.utc)          # the Friday the pages were saved
 DAY_URL = {day: f"{BASE}/en/comics/daily/{day}" for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}

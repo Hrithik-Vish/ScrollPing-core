@@ -40,11 +40,9 @@ website re-checks it is a real site that has early access.
 
 import asyncio
 import html
-import json
 import logging
 import os
 import uuid
-from pathlib import Path
 from typing import NamedTuple, Optional
 from urllib.parse import urlparse
 
@@ -63,7 +61,7 @@ from telegram.ext import (
     filters,
 )
 
-from src import admin, botadmin, database, feedback, novel_links, safelog
+from src import admin, botadmin, database, feedback, novel_links, safelog, sites
 from src.health import STATUS, start_health_server
 from src.ratelimiter import TokenBucketLimiter
 from src.telegramMessenger import get_token, shows_chapter_number, usual_tier
@@ -77,7 +75,6 @@ DEFAULT_UNSEEN_CAP = 10
 MAX_LIST_CHUNK = 3500        # /list text is split below Telegram's 4096-character message limit
 MAX_INPUT_LEN = 300          # longer text is rejected before any parsing
 MAX_BUTTON_LABEL_LEN = 60
-RULES_PATH = Path(__file__).resolve().parent.parent / "site_parse_rules.json"
 
 # the values a rule's message_profile may have (parsing.MESSAGE_PROFILES is the same list; a test checks it)
 MESSAGE_PROFILES = ("recent_list", "release_only")
@@ -262,9 +259,8 @@ ADD_FAILURE_REASONS = ("empty", "too_long", "not_a_link", "unsupported_site", "n
 # Plain helpers (no Telegram objects, no I/O) - these are what the tests hit
 # --------------------------------------------------------------------------
 
-def load_rules(path=RULES_PATH):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+def load_rules(sites_dir=sites.SITES_DIR):
+    return sites.load_rules(sites_dir)
 
 
 def esc(value):

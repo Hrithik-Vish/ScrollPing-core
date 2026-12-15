@@ -12,6 +12,7 @@ Inline HTML only: the real saved pages arrive as fixtures with the manhuaplus.to
 
 import copy
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -492,5 +493,5 @@ def test_max_chapter_jump_is_valid_on_html_and_li_block_sites():
 def test_the_shipped_rules_file_still_validates():
     import json
     from pathlib import Path
-    rules = json.loads((Path(__file__).resolve().parent.parent / "site_parse_rules.json").read_text(encoding="utf-8"))
+    rules = load_site_rules()
     assert parsing.validate_rules(rules) == []

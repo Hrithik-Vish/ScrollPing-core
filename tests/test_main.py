@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlparse
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -316,7 +317,7 @@ def test_titles_of_untracked_novels_are_ignored(novels):
 # ---------------------------------------------------------------------------
 
 REAL_LINKS = json.loads((FIXTURES / "real_links.json").read_text(encoding="utf-8"))
-REAL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+REAL_RULES = load_site_rules()
 
 
 def fixture_html(name):

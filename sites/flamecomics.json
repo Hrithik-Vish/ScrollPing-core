@@ -1,0 +1,33 @@
+{
+  "url": "https://flamecomics.xyz/",
+  "parser": "flamecomics",
+  "mode": "json_in_html",
+  "display_name": "Flame Comics",
+  "base_url": "https://flamecomics.xyz",
+  "novel_link_patterns": [
+    "^/series/(?P<slug>\\d+)(?:/.*)?$"
+  ],
+  "link_tier": 1,
+  "title_url_template": "/series/{slug}",
+  "json_source": {
+    "script_selector": "script#__NEXT_DATA__",
+    "list_path": [
+      "props",
+      "pageProps",
+      "latestEntries",
+      "blocks",
+      {
+        "where": {
+          "title": "Latest"
+        }
+      },
+      "series"
+    ],
+    "slug_field": "series_id",
+    "title_field": "title",
+    "chapter_list_field": "chapters",
+    "chapter_field": "chapter",
+    "chapter_token_field": "token",
+    "chapter_url_template": "/series/{slug}/{token}"
+  }
+}

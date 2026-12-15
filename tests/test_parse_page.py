@@ -11,6 +11,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urljoin
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from bs4 import BeautifulSoup
 
@@ -18,7 +19,7 @@ from src import novel_links, parsing
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 
 ASURA = "https://asurascans.com/"
 HIVE = "https://hivetoons.org/"
@@ -529,10 +530,6 @@ def test_classify_site_never_returns_skipped():
 
 def test_the_real_rules_file_is_valid():
     assert parsing.validate_rules(RULES) == []
-
-
-def test_the_docs_copy_of_the_rules_file_is_identical():
-    assert json.loads((ROOT / "docs" / "site_parse_rules.json").read_text(encoding="utf-8")) == RULES
 
 
 def test_every_real_site_has_a_display_name_and_a_title_source():

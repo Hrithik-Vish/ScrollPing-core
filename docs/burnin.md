@@ -183,7 +183,7 @@ Accurate wording for the README and a resume, once you have the numbers: "Design
 | You see | It means | Do |
 |---|---|---|
 | `sites: … failed=1` and a health row with `fetch failed` | the site is down, blocked, or returned nothing | wait; after 3 runs in a row the admin gets an alert. If it persists, capture the page from a runner and compare with `tests/fixtures` |
-| a site `degraded` with `no titles found` | the title selector stopped matching | alerts still work (titles are guessed from slugs). Update `title_selector` in `site_parse_rules.json` |
+| a site `degraded` with `no titles found` | the title selector stopped matching | alerts still work (titles are guessed from slugs). Update `title_selector` in `the site files in sites/` |
 | `degraded` with `lock detection missing` | hive/vortex renamed the lock class, or asura's page island changed | alerts still work, badges are missing. Update `lock_badge` / `lock_detection` |
 | the monitor says the scraper missed its heartbeat | no run finished cleanly for the grace period: the trigger stopped (cron-job.org job off or token expired), a run crashed, or sending failed | look at the last runs in GitHub Actions; `/admin status` shows `Last scrape: ... ago` |
 | `site: SomeError at src/file.py:123 in function` in the run log | an unexpected failure in one site's processing (the other sites still ran). Only the class and the place are logged on purpose | to see more, run once locally with `SCROLLPING_DEBUG=1` (masked traceback) |

@@ -29,6 +29,7 @@ tests/
 ├── test_preview_run.py           # scripts/preview_run.py: strictly read-only, and what it reports
 ├── test_site_isolation.py        # skipped sites, per-site isolation
 ├── test_mgeko.py                 # li-block parsing and compilation
+├── test_site_layout.py           # sites/ files, _order.json and src/parsers/ files agree
 ├── test_manhuaplus.py            # manhuaplus.top: real cards, chapter-anchor links, tiers, mixed-case slug, /add agreement
 ├── test_flamecomics.py           # flamecomics.xyz: real JSON, token links, block lookup by title, failure modes
 ├── test_comix.py                 # comix.li: key lookup among decoy lists, tier 2 links, jump guard, window

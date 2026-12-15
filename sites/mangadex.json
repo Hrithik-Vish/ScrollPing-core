@@ -1,0 +1,5 @@
+{
+  "url": "https://api.mangadex.org/chapter?includes[]=manga&order[publishAt]=desc&limit=32&offset=0",
+  "mode": "json",
+  "language_filter": "en"
+}

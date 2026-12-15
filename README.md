@@ -14,7 +14,7 @@ ScrollPing watches manga, manhwa and novel aggregator sites and pings you on Tel
 
 </div>
 
-> **Status: nearly ready for public release.** The full pipeline (scrape → compare → queue → deliver) runs end to end on 5 of the 6 target sites, and the code has been through a 35-finding security audit. Everything runs on free tiers.
+> **Status: nearly ready for public release.** The full pipeline (scrape → compare → queue → deliver) runs end to end on 9 sites, and the code has been through a 35-finding security audit. Everything runs on free tiers.
 
 ## Why I built this
 
@@ -30,7 +30,7 @@ ScrollPing is my first independent project outside coursework: an attempt to clo
 | 🤖 **Self-service Telegram bot** | Sign up with `/start`, follow a series by pasting any link, manage everything through buttons. |
 | 🩺 **Site health** | Every run records each site as `ok`, `degraded` or `failed`. Three failures in a row alert the admins, as do a sustained link fallback and the first held chapter jump, with an all-clear when a reported failure ends. A daily digest puts the sites that need a look first. Followers of a site that stays down for hours are told once, and once more when it is back. |
 | 🧱 **Hardened** | Private chats only, per-user rate limiting, follow limits enforced in the database, registration controls with a ban list, closed database permissions, logs that never contain secrets. |
-| 🧪 **Heavily tested** | 2,531 automated tests plus SQL test scripts, run on every push. |
+| 🧪 **Heavily tested** | 2,535 automated tests plus SQL test scripts, run on every push. |
 | 💸 **Free-tier friendly** | Batched queries, one message per user, short pauses between sends. |
 
 ## How it works
@@ -57,7 +57,7 @@ flowchart LR
 
 1. **Log gate:** insert a `scraper_logs` row (its status defaults to `fail`). If this insert fails, the run stops with exit code 1.
 2. **Queue maintenance:** give back rows a dead run left half-sent, cancel rows whose subscription ended, expire rows more than 24 hours overdue.
-3. **Load config:** fetch the tracked sites and load `site_parse_rules.json` once; problems in the rules file are printed.
+3. **Load config:** fetch the tracked sites and load the per-site rules from `sites/` once; problems in the rules are printed.
 4. **Per-site loop** (each site isolated): fetch the HTML (retrying temporary failures), parse it into chapter items with titles and lock state, compare with the novels the database knows, and return a result (`ok` / `degraded` / `failed` / `skipped`). Sites without rules, or with a mode that is not supported yet, are skipped before any request.
 5. **Site health** is recorded and **titles** are stored (they never touch `updated_at`, so they cannot keep a dead novel alive).
 6. **Recipients:** who reads the updated novels (active users, status `reading`), with their site tier and per-novel timing.
@@ -131,7 +131,7 @@ Skipped sites print a short message and cost no network request.
 | Scraping | `requests`, `beautifulsoup4`, `lxml`, `soupsieve` |
 | Database | Supabase (PostgreSQL, pg_cron) via `supabase-py` |
 | Notifications | `python-telegram-bot` (async, driven through `asyncio.run`) |
-| Config | `python-dotenv`, `site_parse_rules.json` |
+| Config | `python-dotenv`, `sites/*.json` |
 | Hosting | GitHub Actions (scraper), Render free web service (bot), cron-job.org (timers) |
 | Testing / CI | `pytest`, GitHub Actions, Dependabot |
 | Dev environment | Docker container + VS Code tasks (optional) |
@@ -141,10 +141,12 @@ Skipped sites print a short message and cost no network request.
 ```
 ScrollPing/
 ├── main.py                    # run(): the scraper pipeline; compilation, process_website, dispatch, admin step
-├── site_parse_rules.json      # per-site rules (mode, regex, selectors, lock detection, tier labels, ...)
+├── sites/                     # one JSON file per site (its url and rules) + _order.json (the order users see)
 ├── src/
 │   ├── fetching.py            # fetch_html: raises on temporary failures so retries work
-│   ├── parsing.py             # parse_page (items + titles + lock state), classify_site, validate_rules
+│   ├── parsers/               # page -> chapter items: one file per site, shared engines/, registry, validation
+│   ├── parsing.py             # old module name: re-exports src.parsers (kept so existing imports keep working)
+│   ├── sites.py               # loads sites/*.json into the {url: rules} dict the rest of the code uses
 │   ├── scheduling.py          # pure: resolve_due_at, build_queue_records, badge_for
 │   ├── admin.py               # pure: admin ids, digest schedule, alert and digest text, site events
 │   ├── outages.py             # pure: the one-time "site is delayed / back" notice to followers
@@ -164,11 +166,11 @@ ScrollPing/
 │   └── dependabot.yml         # weekly updates for GitHub Actions and pip
 ├── scripts/
 │   └── preview_run.py         # read-only preview of what the next run would queue and send (never writes)
-├── tests/                     # 2,531 tests (10 manual smoke tests are skipped by default)
+├── tests/                     # 2,535 tests (10 manual smoke tests are skipped by default)
 │   ├── fixtures/              # trimmed real captures of all nine sites + real_links.json
 │   └── test_*.py
 ├── docs/                      # notes on each module, schema, deployment, release process, privacy
-│   └── migrations/            # SQL migrations 001 to 006 with rollbacks and test scripts, grant_test.sql, schema_checks.sql
+│   └── migrations/            # SQL migrations 001 to 007 with rollbacks and test scripts, grant_test.sql, schema_checks.sql
 ├── .env.example               # every environment variable, documented
 ├── .python-version            # 3.12 (what CI and Render use)
 ├── .vscode/tasks.json         # run files/tests inside the dev container
@@ -267,7 +269,7 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 
 | Table | Columns |
 |---|---|
-| `websites` | `id`, `web_domain_name` (unique; the exact URL, also the key in `site_parse_rules.json`) |
+| `websites` | `id`, `web_domain_name` (unique; the exact URL, also the `url` in its `sites/` file) |
 | `novels` | `id`, `web_id`, `novel_name` (the slug), `display_title` (scraped title, nullable), `latest_chap` (`not null`, default `-1` = not scraped yet), `chapter_url`, `updated_at`; unique on `(web_id, novel_name)` |
 | `users` | `id` (the Supabase auth user id), `username`, `telegram_user_id` (unique), `status` (`active` / `paused`) |
 | `user_subscriptions` | `user_id`, `novel_id`, `reading_status` (`reading`, `completed`, `left`, `on hiatus`), `alert_timing` (`early` / `when_free` / null = follow the site tier); unique on `(user_id, novel_id)` |
@@ -292,7 +294,7 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 - **`-1` instead of null.** A novel the scraper hasn't seen yet has `latest_chap = -1`, which sorts below every real chapter, so the compare code needs no special case.
 - **The bot uses a service key, so it checks everything itself.** Identity comes only from Telegram, every change filters on the user's own id, every outgoing text is HTML-escaped, and incoming messages are rate limited per user.
 - **Fail soft per site, fail loud for config.** A broken site is skipped and counted in its health row; a bad Telegram token ends the run with a non-zero exit code.
-- **Rules as data.** Site quirks (segment counts, selectors, lock detection, tier labels) live in `site_parse_rules.json`, which is validated at startup.
+- **Rules as data.** Site quirks (segment counts, selectors, lock detection, tier labels) live in `sites/<site>.json` (and, for the odd site, its own file in `src/parsers/`), validated at startup.
 - **Logs print counts, not identities.** The repository is public, and so are the Actions logs.
 - **Everything on free tiers.** Batched queries, one message per user, short pauses between sends.
 

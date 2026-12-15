@@ -17,11 +17,10 @@ once, with its current chapter. Only a novel's newest chapter is ever queued, ne
 """
 
 import argparse
-import json
 import sys
 
 import main
-from src import database, parsing, scheduling
+from src import database, parsing, scheduling, sites
 from src.novel_links import title_for
 
 BIG_JUMP = 5          # chapters; larger jumps are flagged so you can look at them
@@ -102,10 +101,9 @@ def main_cli(argv=None):
     parser.add_argument("--site", help="only sites whose URL contains this text")
     args = parser.parse_args(argv)
 
-    with open("site_parse_rules.json", encoding="utf-8") as f:
-        rules = json.load(f)
+    rules = sites.load_rules()
     for problem in parsing.validate_rules(rules):
-        print(f"site_parse_rules.json: {problem}")
+        print(f"sites/: {problem}")
 
     lines, _ = build_report(database.fetch_websites(), rules, main.utcnow(), args.site)
     print("\n".join(lines))

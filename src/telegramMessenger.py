@@ -7,7 +7,7 @@ Public entry point: send_all(batches, delivery, rules=None, now=None) -> summary
                 "chapter_url", "access_state", "unlock_at", ...}
     delivery = object with ack_sent(ids), release(ids, error_text), mark_dead(ids, error_text),
                blocked(chat_id, ids)          (main.QueueDelivery; tests pass a recorder)
-    rules    = site_parse_rules.json contents (per site: display_name, link_tier = the site's usual link kind,
+    rules    = the site files in sites/ contents (per site: display_name, link_tier = the site's usual link kind,
                show_chapter_number; all optional)
     now      = a datetime, only for the "free in ~5h" badge (defaults to the current time)
 

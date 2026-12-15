@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote
 
+from src.sites import load_rules as load_site_rules
 import pytest
 import requests
 
@@ -26,7 +27,7 @@ from src import bot, botadmin, database, fetching, health, novel_links, parsing,
 from src.ratelimiter import TokenBucketLimiter
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 ASURA = "https://asurascans.com/"
 HIVE = "https://hivetoons.org/"
 
