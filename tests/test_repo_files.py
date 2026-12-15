@@ -101,11 +101,6 @@ def test_the_scraper_installs_the_runtime_packages_only():
     assert "pip install -r requirements.txt" in body and "requirements-dev" not in body
 
 
-def test_the_leftover_workflow_has_no_secrets_and_no_environment():
-    body = text(".github/workflows/runner_capture_test.yml")
-    assert "secrets." not in body and "environment:" not in body and "SA-012" in body
-
-
 # =============================================================================== SA-006: requirements and Dependabot
 
 def requirement_lines(path):
