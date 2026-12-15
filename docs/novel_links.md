@@ -45,8 +45,12 @@ Current patterns, one per link shape:
 | kunmanga.online | `/manga/<slug>[/...]` |
 | vortexscans.org | `/series/<slug>[/...]` |
 | mgeko.cc | `/manga/<slug>[/...]` and the reader form `/reader/en/<slug>-chapter-<n>-eng-li/` |
+| manhuaplus.top | `/manga/<slug>[/...]` (the slug is kept as written on the site, so it can end in digits: `tales-of-demons-and-gods001`) |
+| flamecomics.xyz | `/series/<id>[/<chapter token>]` (the slug is the numeric series id) |
+| comix.li | `/title/<hid>-<name>[/...]` and `/title/<hid>` (the slug is the short id before the first hyphen) |
+| tappytoon.com | `/en/book/<slug>[/...]` |
 
-**Verified with real links:** asurascans.com and hivetoons.org (live bot test). **Inferred from chapter URL shapes, worth one real paste each:** kunmanga.online, vortexscans.org, mgeko.cc. A wrong pattern fails safe: the user gets "that is not a novel or chapter page" and nothing is stored.
+**Verified against real captured pages (the scraper and the bot produce the same slug for every item):** manhuaplus.top, flamecomics.xyz, comix.li and tappytoon.com. **Verified with real links:** asurascans.com and hivetoons.org (live bot test). **Inferred from chapter URL shapes, worth one real paste each:** kunmanga.online, vortexscans.org, mgeko.cc. A wrong pattern fails safe: the user gets "that is not a novel or chapter page" and nothing is stored.
 
 ## Adding a site
 1. Add its rules entry (with `base_url`) to `site_parse_rules.json`.

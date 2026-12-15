@@ -86,7 +86,7 @@ def who(novel_id="n1", user_id="u1", timing=None, tg=111):
     return {"novel_id": novel_id, "user_id": user_id, "alert_timing": timing, "telegram_user_id": tg}
 
 
-KEYS = {"user_id", "novel_id", "chapter", "chapter_url", "access_state", "unlock_at", "due_at", "status"}
+KEYS = {"user_id", "novel_id", "chapter", "chapter_url", "link_tier", "access_state", "unlock_at", "due_at", "status"}
 
 
 def test_one_record_per_row_and_recipient_with_uniform_keys():

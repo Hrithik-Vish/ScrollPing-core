@@ -11,6 +11,7 @@ Notes on each part of the project, written to be read in any order. The [project
 | What one scraper run does, step by step | [main](main.md) |
 | How pages are fetched, and which errors are retried | [fetching](fetching.md) |
 | How a page becomes chapter items, titles and lock state; the rules file | [parsing](parsing.md) |
+| The four sites added in Dec 2026, link tiers, the jump guard and what is still to do | [site_expansion](site_expansion.md) |
 | Who is alerted when (early access, tiers, due times) | [scheduling](scheduling.md) |
 | How messages are built, split, sent and retried | [telegramMessenger](telegramMessenger.md) |
 | The Telegram commands, registration control and `/admin` | [bot](bot.md) |
@@ -18,6 +19,7 @@ Notes on each part of the project, written to be read in any order. The [project
 | How a pasted link becomes a site and a slug | [novel_links](novel_links.md) |
 | The per-user and global rate limits | [ratelimiter](ratelimiter.md) |
 | Admin alerts, the daily digest, site health | [admin](admin.md) |
+| The one-time notice to followers when a site is down for hours | [outages](outages.md) |
 | What may and may not be written to logs | [safelog](safelog.md) |
 | The Supabase tables, functions, policies and cron jobs | [schema](schema.md), [database](database.md) |
 | What the bot tells users about their data | [privacy](privacy.md) |
@@ -36,3 +38,5 @@ Notes on each part of the project, written to be read in any order. The [project
 | `003_subscription_rules.sql` | follow limits, per-user overrides, cleanup of never-seen novels |
 | `004_lock_down_grants.sql` | removes every `anon` and `authenticated` privilege |
 | `005_registration_controls.sql` | registration mode, user cap, ban list and re-registration cooldown |
+| `006_site_expansion.sql` | link tier on queue rows, the sustained-fallback streak on site health |
+| `007_site_followers.sql` | `site_follower_chat_ids(web_id)`: who follows a site (for the outage notice) |

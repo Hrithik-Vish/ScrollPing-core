@@ -249,7 +249,8 @@ def test_one_site_wording():
 def test_currently_failing_site():
     text = digest([health(ASURA, last_status="failed", consecutive_failures=5, failing_since="2026-11-10T14:05:00+00:00", last_error="fetch failed"), health(HIVE)])
     assert "\u2022 <b>Asura Scans</b> \u2014 \u274C Currently failing since 07:35 PM (5 runs) \u00B7 fetch failed" in text
-    assert "\u2022 <b>Hive Toons</b> \u2014 \u2705 Healthy" in text
+    assert "\u26A0\uFE0F <b>Needs attention (1)</b>" in text
+    assert "Hive Toons" not in text and "\u2705 1 other site healthy" in text      # healthy sites are only counted
     assert "All" not in text
 
 
@@ -278,7 +279,7 @@ def test_a_resolved_issue_without_a_resolved_time_still_renders():
 
 def test_degraded_site():
     text = digest([health(HIVE, last_status="degraded", last_error="no titles found")])
-    assert "\u2022 <b>Hive Toons</b> \u2014 \U0001F7E1 Degraded \u00B7 no titles found" in text
+    assert "\u2022 <b>Hive Toons</b> \u2014 \U0001F7E1 No titles found" in text
 
 
 def test_the_first_matching_case_wins():

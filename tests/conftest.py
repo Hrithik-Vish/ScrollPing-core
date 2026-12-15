@@ -16,13 +16,14 @@ import pytest
 
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "live_admin_state: do not replace database.sending_paused_state / get_user_counts with defaults")
+        "markers", "live_admin_state: do not replace database.sending_paused_state / get_user_counts / novel_counts_by_site / "
+                   "fetch_site_health_rows / main.run_outage_notices with defaults")
 
 
 @pytest.fixture(autouse=True)
 def _no_live_admin_state(request, monkeypatch):
     """main.run() and dispatch_queue() read the sending switch and the user counts from the database. Tests that are not
-    about them get the plain defaults (sending on, no counts), so they never reach for a database that is not there.
+    about them get the plain defaults (sending on, no counts, no health rows), so they never reach for a database that is not there.
     The tests that exercise the real functions carry the live_admin_state marker."""
     monkeypatch.delenv("HEARTBEAT_URL", raising=False)       # a local .env must never make a test ping a real monitor
     if request.node.get_closest_marker("live_admin_state"):
@@ -31,3 +32,6 @@ def _no_live_admin_state(request, monkeypatch):
     monkeypatch.setattr(database, "sending_paused_state", lambda: False)
     monkeypatch.setattr(database, "get_user_counts", lambda: None)
     monkeypatch.setattr(database, "novel_counts_by_site", lambda: None)
+    monkeypatch.setattr(database, "fetch_site_health_rows", lambda: [])        # main.run() reads the health rows before recording
+    import main
+    monkeypatch.setattr(main, "run_outage_notices", lambda *args, **kwargs: None)   # step 11b reads app_state and may message users

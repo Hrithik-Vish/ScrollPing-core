@@ -24,13 +24,13 @@ ScrollPing is my first independent project outside coursework: an attempt to clo
 
 | | |
 |---|---|
-| 🔔 **One tidy message per user** | All new chapters from a run arrive in one message, grouped by site. Long ones split into numbered chunks and only the first one makes a sound. |
+| 🔔 **One tidy message per user** | All new chapters from a run arrive in one message, grouped by site. Long ones split into numbered chunks and only the first one makes a sound. A line says what its link opens only when it is not the usual one for that site, and a site without chapter numbers says `new chapter`. |
 | 🔒 **Early-access aware** | On asurascans, locked chapters are detected with their unlock time. Members hear straight away, everyone else when the chapter is free. Alerts carry a badge such as `🔒 free in ~5h`. |
 | 🛡️ **Crash-safe delivery** | Alerts go into a database queue *before* anything is marked as seen, every send is acknowledged row by row, failures are retried, and a user who blocks the bot is paused automatically. |
 | 🤖 **Self-service Telegram bot** | Sign up with `/start`, follow a series by pasting any link, manage everything through buttons. |
-| 🩺 **Site health** | Every run records each site as `ok`, `degraded` or `failed`. Three failures in a row alert the admins, and a daily digest summarises sites and queue. |
+| 🩺 **Site health** | Every run records each site as `ok`, `degraded` or `failed`. Three failures in a row alert the admins, as do a sustained link fallback and the first held chapter jump, with an all-clear when a reported failure ends. A daily digest puts the sites that need a look first. Followers of a site that stays down for hours are told once, and once more when it is back. |
 | 🧱 **Hardened** | Private chats only, per-user rate limiting, follow limits enforced in the database, registration controls with a ban list, closed database permissions, logs that never contain secrets. |
-| 🧪 **Heavily tested** | 1,623 automated tests plus SQL test scripts, run on every push. |
+| 🧪 **Heavily tested** | 2,531 automated tests plus SQL test scripts, run on every push. |
 | 💸 **Free-tier friendly** | Batched queries, one message per user, short pauses between sends. |
 
 ## How it works
@@ -43,7 +43,7 @@ ScrollPing is two programs that share one Supabase database:
 ```mermaid
 flowchart LR
     A[cron-job.org<br/>hourly trigger] --> B[GitHub Actions<br/>main.py]
-    B --> C[Fetch & parse<br/>5 sites]
+    B --> C[Fetch & parse<br/>9 sites]
     C --> D[(Supabase<br/>PostgreSQL)]
     D --> E[Delivery queue<br/>pending_notifications]
     E --> F[Telegram<br/>alerts]
@@ -63,7 +63,7 @@ flowchart LR
 6. **Recipients:** who reads the updated novels (active users, status `reading`), with their site tier and per-novel timing.
 7. **Queue, then novels:** one queue row per chapter and recipient, each with its own due time (`now`, or the unlock time for people who wait), **inserted first**; only then are the novels updated, in one call. A crash between the two only causes re-detection, and the unique key makes the re-insert a no-op.
 8. **Deliver:** claim due rows (`FOR UPDATE SKIP LOCKED`, so two runs can never send the same row), send, and acknowledge each row.
-9. **Admin step:** alerts for sites that failed 3+ runs in a row, and the daily digest after 23:35 IST.
+9. **Admin step and outage notices:** alerts for sites that failed 3+ runs in a row, this run's site events (a sustained link fallback, the first held chapter jump, the all-clear after a reported failure), the daily digest after 23:35 IST, then a one-time notice to the followers of a site that has been down for 6+ runs (and one when it is back).
 10. **Close the log:** flip the `scraper_logs` row to `success`. If delivery hit a fatal problem (invalid or missing token, unexpected error), the row is still flipped, because the scrape itself succeeded, and then the run exits with code 1 so the CI run shows red.
 11. **Heartbeat:** after a clean run, an optional ping tells an external monitor the scraper is alive (off unless `HEARTBEAT_URL` is set).
 
@@ -71,13 +71,19 @@ flowchart LR
 
 ### What a notification looks like
 
-> **📚 New chapters**
+> **🔔 New chapters**
 >
 > **Asura Scans**
 > • Killer Pietro — Ch. 156 🔒 free in ~5h
 >
-> **Hive Toons**
+> **Comix**
 > • Lookism — Ch. 631
+>
+> **Manhuaplus**
+> • Solo Farming — Ch. 88 · title page
+>
+> **Tappytoon**
+> • Tower of God — new chapter
 
 Each title links to the chapter and link previews are off. The lock badge is worked out at the moment of sending, so it is always current.
 
@@ -109,7 +115,11 @@ A new novel starts as "not seen on the site's updates yet": the next scraper run
 | hivetoons.org | `html` | ✅ working, locked chapters flagged (no unlock time) |
 | kunmanga.online | `html` | ✅ working |
 | vortexscans.org | `html` | ✅ working, locked chapters flagged (no unlock time) |
-| mgeko.cc | `html_li_block` | ✅ working (selector-based parsing of listing blocks) |
+| mgeko.cc | `html_li_block` | ✅ working (selector-based parsing of listing blocks; it was behind a Cloudflare check for about 38 hours in Dec 2026 and came back) |
+| manhuaplus.top | `html_li_block` | ✅ working, links straight to the chapter |
+| flamecomics.xyz | `json_in_html` | ✅ working, links straight to the chapter (data read from the page's JSON) |
+| comix.li | `json_in_html` | ✅ working, links to the title's page, with a guard against mistyped chapter numbers |
+| tappytoon.com | `json_in_html` | ✅ working, notification only: reads three weekday pages per run and links to the title's page, no chapter number shown |
 | mangadex.org (API) | `json` | ⏸️ deferred (the site now serves a browser-verification page) |
 
 Skipped sites print a short message and cost no network request.
@@ -136,9 +146,10 @@ ScrollPing/
 │   ├── fetching.py            # fetch_html: raises on temporary failures so retries work
 │   ├── parsing.py             # parse_page (items + titles + lock state), classify_site, validate_rules
 │   ├── scheduling.py          # pure: resolve_due_at, build_queue_records, badge_for
-│   ├── admin.py               # pure: admin ids, digest schedule, alert and digest text
+│   ├── admin.py               # pure: admin ids, digest schedule, alert and digest text, site events
+│   ├── outages.py             # pure: the one-time "site is delayed / back" notice to followers
 │   ├── database.py            # all Supabase access: scraper, queue and bot functions
-│   ├── telegramMessenger.py   # build_message, send_all (queue delivery), send_admin
+│   ├── telegramMessenger.py   # build_message, send_all (queue delivery), send_text / send_admin
 │   ├── bot.py                 # Telegram command handler: long polling, menus, buttons
 │   ├── botadmin.py            # the /admin command: registration mode, cap, bans, status
 │   ├── feedback.py            # /feedback: checks, keyed hash, calls to the separate feedback database
@@ -153,11 +164,11 @@ ScrollPing/
 │   └── dependabot.yml         # weekly updates for GitHub Actions and pip
 ├── scripts/
 │   └── preview_run.py         # read-only preview of what the next run would queue and send (never writes)
-├── tests/                     # 1,623 tests (9 manual smoke tests are skipped by default)
-│   ├── fixtures/              # trimmed real captures of all five sites + real_links.json
+├── tests/                     # 2,531 tests (10 manual smoke tests are skipped by default)
+│   ├── fixtures/              # trimmed real captures of all nine sites + real_links.json
 │   └── test_*.py
 ├── docs/                      # notes on each module, schema, deployment, release process, privacy
-│   └── migrations/            # SQL migrations 001 to 005 with rollbacks and test scripts, grant_test.sql, schema_checks.sql
+│   └── migrations/            # SQL migrations 001 to 006 with rollbacks and test scripts, grant_test.sql, schema_checks.sql
 ├── .env.example               # every environment variable, documented
 ├── .python-version            # 3.12 (what CI and Render use)
 ├── .vscode/tasks.json         # run files/tests inside the dev container
@@ -195,7 +206,7 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 | `HEARTBEAT_URL` | optional | https URL of a dead-man's-switch monitor, pinged after each clean scraper run |
 | `TELEGRAM_CHAT_ID`, `SMOKE_USER_ID`, `SMOKE_NOVEL_ID` | manual smoke tests only | your own chat id; a real user id and novel id |
 
-**Database.** Create the tables in Supabase with the SQL in [`docs/schema.md`](docs/schema.md), then apply the migrations in order: [`001_v1_burnin.sql`](docs/migrations/001_v1_burnin.sql) (safe to run twice; a database that ran an earlier version of it also needs [`002_raise_attempt_cap.sql`](docs/migrations/002_raise_attempt_cap.sql)), [`003_subscription_rules.sql`](docs/migrations/003_subscription_rules.sql) (follow limits; apply before deploying the code that calls `subscribe_to_novel`), [`004_lock_down_grants.sql`](docs/migrations/004_lock_down_grants.sql) (removes every `anon` and `authenticated` privilege) and [`005_registration_controls.sql`](docs/migrations/005_registration_controls.sql) (registration mode, ban list, cooldown). Run [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) afterwards: an empty result means pass. The rollout order is in [`docs/deployment.md`](docs/deployment.md) and the release routine in [`docs/release-process.md`](docs/release-process.md). In the Supabase Auth settings, turn off public sign-ups: the bot creates users through the admin API, which ignores that switch.
+**Database.** Create the tables in Supabase with the SQL in [`docs/schema.md`](docs/schema.md), then apply the migrations in order: [`001_v1_burnin.sql`](docs/migrations/001_v1_burnin.sql) (safe to run twice; a database that ran an earlier version of it also needs [`002_raise_attempt_cap.sql`](docs/migrations/002_raise_attempt_cap.sql)), [`003_subscription_rules.sql`](docs/migrations/003_subscription_rules.sql) (follow limits; apply before deploying the code that calls `subscribe_to_novel`), [`004_lock_down_grants.sql`](docs/migrations/004_lock_down_grants.sql) (removes every `anon` and `authenticated` privilege) [`005_registration_controls.sql`](docs/migrations/005_registration_controls.sql) (registration mode, ban list, cooldown) [`006_site_expansion.sql`](docs/migrations/006_site_expansion.sql) (link tiers and the sustained-fallback health rule; apply before deploying the code that sends them) and [`007_site_followers.sql`](docs/migrations/007_site_followers.sql) (who follows a site, for the outage notice; apply before the code that calls it). Run [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) afterwards: an empty result means pass. The rollout order is in [`docs/deployment.md`](docs/deployment.md) and the release routine in [`docs/release-process.md`](docs/release-process.md). In the Supabase Auth settings, turn off public sign-ups: the bot creates users through the admin API, which ignores that switch.
 
 **Run the scraper** (one pass, meant for a schedule):
 
@@ -221,7 +232,7 @@ Step by step, with the caveats: [`docs/deployment.md`](docs/deployment.md).
 ## Testing
 
 ```bash
-python -m pytest            # 1623 passed, 9 skipped
+python -m pytest            # 2531 passed, 10 skipped
 ```
 
 - No real credentials are needed: `tests/conftest.py` sets dummy values and every external call (HTTP, Supabase, Telegram) is faked.
@@ -231,7 +242,7 @@ python -m pytest            # 1623 passed, 9 skipped
   RUN_SMOKE_TESTS=1 python -m pytest tests/test_smokeTest.py tests/test_live_database_smoke.py -v -s
   ```
   On Windows PowerShell, set `$env:RUN_SMOKE_TESTS = "1"` first.
-- The SQL functions have their own test scripts, run by hand in the Supabase SQL editor: [`001_v1_burnin_tests.sql`](docs/migrations/001_v1_burnin_tests.sql) (56 checks, including a two-tab test that two workers never claim the same row), [`003_subscription_rules_tests.sql`](docs/migrations/003_subscription_rules_tests.sql), [`004_lock_down_grants_tests.sql`](docs/migrations/004_lock_down_grants_tests.sql) and [`005_registration_controls_tests.sql`](docs/migrations/005_registration_controls_tests.sql) (82 checks), plus the reusable [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) to run after every migration.
+- The SQL functions have their own test scripts, run by hand in the Supabase SQL editor: [`001_v1_burnin_tests.sql`](docs/migrations/001_v1_burnin_tests.sql) (56 checks, including a two-tab test that two workers never claim the same row), [`003_subscription_rules_tests.sql`](docs/migrations/003_subscription_rules_tests.sql), [`004_lock_down_grants_tests.sql`](docs/migrations/004_lock_down_grants_tests.sql) [`005_registration_controls_tests.sql`](docs/migrations/005_registration_controls_tests.sql) (82 checks) [`006_site_expansion_tests.sql`](docs/migrations/006_site_expansion_tests.sql) (throwaway project only) and [`007_site_followers_tests.sql`](docs/migrations/007_site_followers_tests.sql) (read-only), plus the reusable [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) to run after every migration.
 - Inside the Docker dev container, the VS Code tasks in `.vscode/tasks.json` run the file or the tests (Ctrl+Alt+1 and Ctrl+Alt+2 in my setup).
 
 More detail in [`docs/pytest.md`](docs/pytest.md).
@@ -262,8 +273,8 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 | `user_subscriptions` | `user_id`, `novel_id`, `reading_status` (`reading`, `completed`, `left`, `on hiatus`), `alert_timing` (`early` / `when_free` / null = follow the site tier); unique on `(user_id, novel_id)` |
 | `user_site_tiers` | `user_id`, `web_id`, `tier` (`standard` / `member`) |
 | `user_caps` | optional per-user overrides of the follow limits |
-| `pending_notifications` | the delivery queue: user, novel, chapter, URL, `access_state`, `unlock_at`, `due_at`, `status` (`pending`, `sending`, `sent`, `dead`, `cancelled`), attempts; unique on `(user_id, novel_id, chapter)` |
-| `site_health` | per site: last status, consecutive failures, when it started failing, last error, whether the admin was told |
+| `pending_notifications` | the delivery queue: user, novel, chapter, URL, `link_tier` (1 chapter link, 2 title page, 3 site home), `access_state`, `unlock_at`, `due_at`, `status` (`pending`, `sending`, `sent`, `dead`, `cancelled`), attempts; unique on `(user_id, novel_id, chapter)` |
+| `site_health` | per site: last status, consecutive failures, when it started failing, last error, whether the admin was told, and how many runs in a row fell back from the site's preferred link kind |
 | `app_state` | small key/value store: digest marker, default follow limits, registration mode and user cap |
 | `banned_telegram_ids`, `recent_deletions` | the ban list and the short re-registration cooldown after a self-deletion |
 | `scraper_logs` | `id`, `last_run_timestamp`, `run_status` (default `fail`) |
@@ -299,6 +310,9 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 - The weekly cleanup deletes websites that have no novels, and a user's saved account type for that site goes with it; they are simply asked again the next time they follow a novel there.
 - The follow limits (50 novels in total and at most 10 not yet seen on their site by default, with per-user overrides in the `user_caps` table) are enforced in the database, so they hold for every way a subscription can be created.
 - mgeko sub-chapters of 10 or more (`26-10`) compare as `26.1`.
+- comix.li's first page reaches back only a few hours (about 6 at the time it was added; the run log prints it), so a scraper outage longer than that can miss chapters there.
+- tappytoon.com shows no chapter number, only that a comic has a new chapter. It alerts only for a comic the site shows as released in the last day, and after a scraper outage of more than a day the next release sends one alert, not one per missed chapter.
+- Messages do not word themselves by link kind yet (a title-page link still reads like a chapter link); see [`docs/site_expansion.md`](docs/site_expansion.md).
 - A queued alert that cannot be delivered for 24 hours expires (it is marked dead, not retried forever).
 - The queue can only deliver what it was told about: a chapter that appears and disappears between two runs is never seen.
 
@@ -310,7 +324,7 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 |---|---|
 | Scraper pipeline | [`docs/main.md`](docs/main.md), [`docs/fetching.md`](docs/fetching.md), [`docs/parsing.md`](docs/parsing.md), [`docs/scheduling.md`](docs/scheduling.md) |
 | Telegram | [`docs/bot.md`](docs/bot.md), [`docs/feedback.md`](docs/feedback.md), [`docs/telegramMessenger.md`](docs/telegramMessenger.md), [`docs/novel_links.md`](docs/novel_links.md), [`docs/ratelimiter.md`](docs/ratelimiter.md) |
-| Admin and monitoring | [`docs/admin.md`](docs/admin.md), [`docs/safelog.md`](docs/safelog.md) |
+| Admin and monitoring | [`docs/admin.md`](docs/admin.md), [`docs/outages.md`](docs/outages.md), [`docs/safelog.md`](docs/safelog.md) |
 | Database | [`docs/schema.md`](docs/schema.md), [`docs/database.md`](docs/database.md), [`docs/migrations/`](docs/migrations) |
 | Running it | [`docs/deployment.md`](docs/deployment.md), [`docs/release-process.md`](docs/release-process.md), [`docs/burnin.md`](docs/burnin.md) |
 | Testing | [`docs/pytest.md`](docs/pytest.md) |
@@ -321,9 +335,11 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 **Done**
 - [x] Fetching with retry-aware error handling
 - [x] Parsing for the four HTML sites and mgeko, with rules in validated JSON
+- [x] Four more sites (manhuaplus.top, flamecomics.xyz, comix.li, tappytoon.com), JSON-in-page parsing, link tiers, a chapter-jump guard and a sustained-fallback health rule
 - [x] Display titles, and early-access awareness for asurascans
 - [x] A crash-safe delivery queue with per-row acknowledgements and retries
 - [x] Per-site health, admin alerts and a daily digest
+- [x] A message pass: wording by link kind and by site, a plain-words digest with a needs-attention block, immediate alerts for a sustained fallback and held jumps, an all-clear, and a one-time outage notice to followers
 - [x] Telegram bot: sign-up, add by link, two-level list, alert timing, settings, pause, delete, rate limiting
 - [x] GitHub Actions CI, a scheduled scraper workflow and a Render-hosted bot with a health endpoint
 - [x] Database-enforced follow limits, permission lockdown, registration controls with `/admin`

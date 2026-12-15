@@ -1,6 +1,6 @@
 # telegramMessenger.py
 
-**Status:** Working: tested offline (`tests/test_telegram_messenger.py`) and with real messages through the manual smoke tests in `tests/test_smokeTest.py`. Used by [[main]] through `send_all` (users) and `send_admin` (alerts and the digest). Covered by [[pytest]].
+**Status:** Working: tested offline (`tests/test_telegram_messenger.py`, and `tests/test_alert_wording.py` for the wording of the lines) and with real messages through the manual smoke tests in `tests/test_smokeTest.py`. Used by [[main]] through `send_all` (users), `send_admin` (alerts and the digest) and `send_text` (outage notices). Covered by [[pytest]].
 
 ## Purpose
 Sends the Telegram messages for the scraper: chapter alerts to users, and alerts and the digest to the admins. It decides **how a message looks and how a send is retried**; it does not decide who is told or when ([[scheduling]]) and it knows nothing about the database.
@@ -16,9 +16,10 @@ Sends the Telegram messages for the scraper: chapter alerts to users, and alerts
 ```
 batches  {telegram_id: [claimed row, ...]}      (main.group_claimed)
 row      {"notification_id", "novel_name", "display_title", "web_domain_name", "chapter",
-          "chapter_url", "access_state", "unlock_at", ...}
+          "chapter_url", "link_tier", "access_state", "unlock_at", ...}
 delivery ack_sent(ids) · release(ids, error_text) · mark_dead(ids, error_text) · blocked(chat_id, ids)
-rules    site_parse_rules.json (only for each site's display_name)
+rules    site_parse_rules.json (per site, all optional: display_name, link_tier = the site's usual link kind,
+         show_chapter_number)
 now      for the "free in ~5h" badge (main passes the run's clock; defaults to the current time)
 summary  {"sent", "blocked", "bad_request", "failed", "retried"}   all integers
 ```
@@ -41,17 +42,27 @@ send_all → get_token → asyncio.run(_send_all_async)
 ## `build_message(rows, rules, now)` → `[{"text", "row_ids"}]` (pure)
 One user's rows become one or more messages:
 ```
-<b>📚 New chapters</b>
+<b>🔔 New chapters</b>
 
 <b>Asura Scans</b>
 • <a href="https://asurascans.com/…/chapter/156">Killer Pietro</a> — Ch. 156 🔒 free in ~5h
 
-<b>Hive Toons</b>
+<b>Comix</b>
 • <a href="…">Lookism</a> — Ch. 631
+
+<b>Manhuaplus</b>
+• <a href="…">Omniscient Reader</a> — Ch. 541.1
+• <a href="…">Solo Farming</a> — Ch. 88 · title page
+
+<b>Tappytoon</b>
+• <a href="…">Tower of God</a> — new chapter
 ```
-- Rows are grouped by site (sites sorted by display name, then by host); novels sort by title (case-insensitive) then chapter. The site name comes from `rules[domain]["display_name"]`, else the host, else "Unknown site".
+- Rows are grouped by site (sites sorted by display name, then by host); novels sort by title (case-insensitive) then chapter. A site without chapter numbers sorts on the title alone, because its stored number is a count. The site name comes from `rules[domain]["display_name"]`, else the host, else "Unknown site".
 - The title is the scraped title, else a readable guess from the slug ([[novel_links]].`title_for`); more than 200 characters is cut with an ellipsis. Chapter numbers show as `631`, `12.5`, or `?`.
 - The badge comes from [[scheduling]].`badge_for(row, now)`, so it is computed at the moment of sending and is never stale.
+- **The line is built once.** `_line_parts(row, rules, now)` returns the title, the link, the label and what follows it; `_format_line` (HTML) and `_plain_text` (the last-resort fallback) both use it, so the two cannot say different things. A line reads: title, `Ch. N` (or `new chapter`), the lock badge, then the link tag, in that order.
+- **The link tag.** A row carries `link_tier` (1 chapter link, 2 title page, 3 site home). A line gets a tag, ` · title page` or ` · site home`, **only when its tier is higher than the site's usual one** (the rule's `link_tier`, 1 when it declares none), so Comix and Tappytoon, which always link to the title page, carry no tag, while a Manhuaplus row that fell back to its title page does. The usual kind is told once, in the `/add` message and on the novel's page ([[bot]]). An unreadable tier counts as 1. `usual_tier(site)` is the helper.
+- **A site without chapter numbers.** When the rule says `show_chapter_number: false` (tappytoon) the label is `new chapter` and the stored number, which is a count, is never shown.
 - **Escaping.** Titles and site names escape `& < >` only (no numeric entities like `&#x27;` for every apostrophe); the URL in `href` also escapes quotes, so it cannot break out of the attribute. Only `http` and `https` URLs become links (`javascript:`, `data:`, relative and empty ones are shown as plain text), and a URL over 1000 characters is not linked.
 - **Splitting.** Telegram's limit is 4096 characters; the budget here is 4000, minus room for the longest numbered header. Chunks split only on whole-line boundaries so a tag is never cut, repeat the site heading when a site's list continues, always hold at least one line, and are numbered `(1/3)` only when there is more than one. `row_ids` say which queue rows each chunk carries.
 
@@ -71,8 +82,9 @@ One user's rows become one or more messages:
 
 `unknown` (any other Telegram error) is retried, as the spec says; before the queue existed it was final. A blocked user mid-fallback stops the remaining rows of that chunk.
 
-## `send_admin(chat_ids, text)` → `{"delivered", "failed"}`
-Sends one HTML text to each admin chat (alerts and the daily digest, see [[admin]]) with the same classification and retry rounds, but no queue and no acknowledgements. A refused message gets one more try as plain text (tags stripped). Returns counts of admins reached and not reached; [[main]] acts only on `delivered > 0`. Raises like `send_all` for a missing or rejected token.
+## `send_text(chat_ids, text)` and `send_admin(chat_ids, text)` → `{"delivered", "failed"}`
+`send_text` is the general one; `send_admin` is the same call under the name the admin step uses. The outage notice to a site's followers ([[outages]]) uses `send_text` too.
+Sends one HTML text to each chat (admin alerts and the daily digest, see [[admin]]) with the same classification and retry rounds, but no queue and no acknowledgements. A refused message gets one more try as plain text (tags stripped). Returns counts of chats reached and not reached; [[main]] acts only on `delivered > 0`. Raises like `send_all` for a missing or rejected token.
 
 ## Testing
 - `tests/test_telegram_messenger.py` drives the real code with a scripted `FakeBot` (per-chat outcomes: success or an exception) and a recording `FakeDelivery`; `asyncio.sleep` is replaced so nothing waits and the spacing clock is frozen. Async code is driven with `asyncio.run`, so no pytest plugin is needed.
@@ -87,3 +99,6 @@ Sends one HTML text to each admin chat (alerts and the daily digest, see [[admin
 
 ## Related notes
 [[main]] · [[scheduling]] · [[admin]] · [[database]] · [[bot]] · [[pytest]]
+
+## Link kinds and sites without numbers
+Done in phase M1 of the message pass (Dec 2026): the header is `🔔 New chapters`, a line is tagged by link kind as above, and a site without chapter numbers says `new chapter`. The plain-text fallback follows the same rules. `tests/test_alert_wording.py` checks the tag for every pair of site and row tier, the order of badge and tag, the label, the html/plain agreement and the whole approved layout. The admin side of the pass (digest wording, immediate alerts, the all-clear and the user notice) is still to come; see [[site_expansion]].

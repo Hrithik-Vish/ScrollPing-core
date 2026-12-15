@@ -116,7 +116,7 @@ def test_too_long_is_rejected_before_parsing():
 def test_supported_sites_lists_only_addable_sites_with_plain_hosts():
     sites = novel_links.supported_sites(RULES)
     assert [s["host"] for s in sites] == [
-        "asurascans.com", "hivetoons.org", "kunmanga.online", "vortexscans.org", "mgeko.cc",
+        "asurascans.com", "hivetoons.org", "kunmanga.online", "vortexscans.org", "mgeko.cc", "manhuaplus.top", "flamecomics.xyz", "comix.li", "tappytoon.com",
     ]
     assert all("mangadex" not in s["host"] for s in sites)
 

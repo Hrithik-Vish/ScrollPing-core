@@ -280,7 +280,7 @@ def test_every_callback_data_fits_telegrams_64_byte_limit():
 def test_message_templates_format_without_missing_keys():
     for key in ("added", "already", "novel_menu", "choose_status", "status_changed", "confirm_remove", "removed", "limit",
                 "unseen_limit", "waiting_note", "unseen_footer"):
-        bot.MESSAGES[key].format(title="t", site="s", slug="s", status="reading", limit=20, chapter="c")
+        bot.MESSAGES[key].format(title="t", site="s", slug="s", status="reading", limit=20, chapter="c", alerts="a")
 
 
 # ------------------------------------------------------------------ process_add

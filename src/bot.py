@@ -21,7 +21,9 @@ Layout
       freeze the bot for everyone else.
     * process_add() and the *_view helpers are plain functions so tests need no Telegram.
     * All user-facing text lives in MESSAGES at the top so the wording can be rewritten
-      in one place. Every message is sent in HTML mode (Defaults(parse_mode=HTML)), so EVERY value
+      in one place. A few sites word some of it differently: a site's rule can carry a message_profile
+      ("recent_list", "release_only") and show_chapter_number: false, and the *_<profile> keys in MESSAGES
+      hold those words (see profile_text). Every message is sent in HTML mode (Defaults(parse_mode=HTML)), so EVERY value
       that is not literal text is escaped: fmt() does it for template values, esc() for the rest.
     * rate_gate runs before every handler (group -1): private chats only, one token bucket
       per user, over-limit updates are dropped before any database work happens.
@@ -64,7 +66,7 @@ from telegram.ext import (
 from src import admin, botadmin, database, feedback, novel_links, safelog
 from src.health import STATUS, start_health_server
 from src.ratelimiter import TokenBucketLimiter
-from src.telegramMessenger import get_token
+from src.telegramMessenger import get_token, shows_chapter_number, usual_tier
 
 logger = logging.getLogger("scrollping.bot")
 
@@ -76,6 +78,9 @@ MAX_LIST_CHUNK = 3500        # /list text is split below Telegram's 4096-charact
 MAX_INPUT_LEN = 300          # longer text is rejected before any parsing
 MAX_BUTTON_LABEL_LEN = 60
 RULES_PATH = Path(__file__).resolve().parent.parent / "site_parse_rules.json"
+
+# the values a rule's message_profile may have (parsing.MESSAGE_PROFILES is the same list; a test checks it)
+MESSAGE_PROFILES = ("recent_list", "release_only")
 
 # order matters: the index is what callback data carries (see "ss:<id>:<index>")
 STATUS_CHOICES = ("reading", "completed", "left", "on hiatus")
@@ -149,9 +154,31 @@ MESSAGES = {
     "pick_remove": "Which novel do you want to stop following?",
     "pick_status": "Which novel do you want to change?",
     "choose_status": "New status for <b>{title}</b>:\n(only \"reading\" sends notifications)",
-    "novel_menu": "<b>{title}</b>\n{site}\nStatus: {status}\n{chapter}",
+    "novel_menu": "<b>{title}</b>\n{site}\nStatus: {status}\n{chapter}\n{alerts}",
     "waiting_note": "Check that the link is right, or it may be on a break. I'll message you when I see a new chapter.",
     "unseen_footer": "Novels marked \"not seen\" have not shown up on the site's updates yet: check the link, or they may be on a break.",
+    # Sites worded differently (rule key message_profile). {site} is the site's display name.
+    "unseen_label_recent_list": "not in the latest updates yet",
+    "unseen_label_release_only": "waiting for its next release",
+    "unseen_footer_recent_list": "{site} lists only its newest updates, so a novel appears here once it gets a new chapter.",
+    "unseen_footer_release_only": "Comics marked \"waiting for its next release\" have not shown a release yet. I'll message you when one does.",
+    "waiting_note_recent_list": "{site} lists only its newest updates, so I'll see this novel once it gets a new chapter.",
+    "waiting_note_release_only": "I'll message you when its next chapter is released.",
+    "site_note_release_only": "\u2139\ufe0f This site shows no chapter numbers. You'll get a \"new chapter\" alert.",
+    "add_tail_recent_list": "{site} lists only its newest updates, so it may show as not seen until it gets a new chapter.",
+    "add_tail_release_only": "I'll tell you when a new chapter is out (no chapter number on this site).",
+    "help_note_recent_list": "newest updates only; alerts open the title page",
+    "help_note_release_only": "new-chapter alerts only (no chapter numbers)",
+    # A site without chapter numbers: the /list line and the novel page
+    "tracking_label": "tracking",
+    "tracking_long": "Tracking new chapters",
+    # What an alert's link opens, by the site's usual link kind (rule link_tier)
+    "alerts_open": "Alerts open: {target}",
+    "open_target_1": "the chapter page",
+    "open_target_2": "the title page",
+    "open_target_3": "the site's home page",
+    "add_tail_tier_2": "Alerts open the title page.",
+    "add_tail_tier_3": "Alerts open the site's home page.",
     "timing_menu": (
         "<b>Alert timing</b> for <b>{title}</b>\n"
         "Now: {current}\n\n"
@@ -300,9 +327,33 @@ def tier_label(rules, domain, tier):
     return labels.get(tier) or tier.capitalize()
 
 
+def site_rules_of(rules, domain):
+    """One site's rules, or {} (a site without rules is worded like any plain site)."""
+    site = (rules or {}).get(domain)
+    return site if isinstance(site, dict) else {}
+
+
+def message_profile(site):
+    """The site's message_profile ("recent_list" or "release_only"), or None."""
+    profile = (site or {}).get("message_profile")
+    return profile if profile in MESSAGE_PROFILES else None
+
+
+def profile_text(site, key, name=None):
+    """The site's own wording for `key` (MESSAGES["<key>_<profile>"], {site} filled with its display name), or None
+    when the site has no profile. NOT escaped: the caller escapes it once, where it is put into a message."""
+    profile = message_profile(site)
+    text = MESSAGES.get(f"{key}_{profile}") if profile else None
+    return text.format(site=name or "This site") if text else None
+
+
 def sites_text(rules):
-    sites = novel_links.supported_sites(rules)
-    return MESSAGES["sites_header"] + "\n" + "\n".join(f"- {esc(site['host'])}" for site in sites)
+    """The supported sites, one line each; a site worded differently adds a short note after its host."""
+    lines = []
+    for site in novel_links.supported_sites(rules):
+        note = profile_text(site_rules_of(rules, site["key"]), "help_note", site_name(rules, site["key"]))
+        lines.append(f"- {esc(site['host'])}" + (f" \u2014 {esc(note)}" if note else ""))
+    return MESSAGES["sites_header"] + "\n" + "\n".join(lines)
 
 
 def sites_inline(rules):
@@ -333,17 +384,27 @@ def is_unseen(latest_chap):
         return True
 
 
-def chapter_text(latest_chap):
-    """latest_chap is -1 (the database default) until the scraper has seen the novel."""
+def unseen_label(site=None):
+    """What an unseen novel shows: the site's own words (message_profile), else NOT_SEEN_LABEL."""
+    return profile_text(site, "unseen_label") or NOT_SEEN_LABEL
+
+
+def chapter_text(latest_chap, site=None):
+    """latest_chap is -1 (the database default) until the scraper has seen the novel. A site without chapter numbers
+    (rule show_chapter_number: false) never shows its stored number: that is a count, not a chapter."""
     if is_unseen(latest_chap):
-        return NOT_SEEN_LABEL
+        return unseen_label(site)
+    if not shows_chapter_number(site):
+        return MESSAGES["tracking_long"]
     return f"chapter {float(latest_chap):g}"
 
 
-def chapter_label(latest_chap):
-    """'Ch. 157', or NOT_SEEN_LABEL (never a bare -1)."""
+def chapter_label(latest_chap, site=None):
+    """'Ch. 157', or the unseen label (never a bare -1), or 'tracking' for a site without chapter numbers."""
     if is_unseen(latest_chap):
-        return NOT_SEEN_LABEL
+        return unseen_label(site)
+    if not shows_chapter_number(site):
+        return MESSAGES["tracking_label"]
     value = float(latest_chap)
     return f"Ch. {int(value)}" if value.is_integer() else f"Ch. {value:g}"
 
@@ -415,28 +476,38 @@ def hub_view(rows, rules):
     return text, InlineKeyboardMarkup(buttons)
 
 
-def site_view(group):
-    """One site's novels. Returns (text, markup); the text may need split_text before sending."""
+def site_view(group, rules=None):
+    """One site's novels. Returns (text, markup); the text may need split_text before sending.
+    rules (the whole rules dict) lets a site with its own wording say so: a note under the header, its own
+    unseen label and footer."""
+    site = site_rules_of(rules, group.get("domain"))
     lines = [
-        f"\u2022 {esc(title_of(row))} \u2014 {esc(chapter_label(row.get('latest_chap')))}{status_tag(row)}"
+        f"\u2022 {esc(title_of(row))} \u2014 {esc(chapter_label(row.get('latest_chap'), site))}{status_tag(row)}"
         for row in group["rows"]
     ]
     header = fmt("site_header", site=group["name"], novels=plural(len(group["rows"]), "novel"))
+    site_note = profile_text(site, "site_note", group["name"])
+    if site_note:
+        header += "\n" + esc(site_note)
     buttons = [[InlineKeyboardButton(button_label(row), callback_data=f"nov:{row['id']}")] for row in group["rows"]]
     buttons.append([InlineKeyboardButton("\u00ab Back", callback_data="hub")])
     text = header + "\n\n" + "\n".join(lines)
     if any(is_unseen(row.get("latest_chap")) for row in group["rows"]):
-        text += "\n\n" + MESSAGES["unseen_footer"]
+        footer = profile_text(site, "unseen_footer", group["name"])
+        text += "\n\n" + (esc(footer) if footer else MESSAGES["unseen_footer"])
     return text, InlineKeyboardMarkup(buttons)
 
 
 def novel_view(row, rules):
     """One novel's page: current status and chapter, and what you can do with it."""
     domain = row.get("web_domain_name")
-    chapter = chapter_label(row.get("latest_chap"))
+    site = site_rules_of(rules, domain)
+    name = site_name(rules, domain)
+    chapter = chapter_text(row.get("latest_chap"), site) if not shows_chapter_number(site) else chapter_label(row.get("latest_chap"), site)
     if is_unseen(row.get("latest_chap")):
-        chapter = chapter + ". " + MESSAGES["waiting_note"]
-    text = fmt("novel_menu", title=title_of(row), site=site_name(rules, domain), status=row["reading_status"], chapter=chapter)
+        chapter = chapter + ". " + (profile_text(site, "waiting_note", name) or MESSAGES["waiting_note"])
+    alerts = MESSAGES["alerts_open"].format(target=MESSAGES[f"open_target_{usual_tier(site)}"])
+    text = fmt("novel_menu", title=title_of(row), site=name, status=row["reading_status"], chapter=chapter, alerts=alerts)
     buttons = [[InlineKeyboardButton("Change status", callback_data=f"st:{row['id']}")]]
     if timing_capable(rules, domain):
         buttons.append([InlineKeyboardButton("Alert timing", callback_data=f"tim:{row['id']}")])
@@ -516,6 +587,19 @@ def user_limits(user_id):
         return DEFAULT_SUBSCRIPTION_CAP, DEFAULT_UNSEEN_CAP
 
 
+def add_tail(site, name):
+    """What a site adds to the /add confirmation: its own note (message_profile), then what its alerts open when that
+    is not the chapter page. '' for a plain site whose alerts open the chapter."""
+    parts = []
+    note = profile_text(site, "add_tail", name)
+    if note:
+        parts.append(note)
+    tier = usual_tier(site)
+    if tier >= 2:
+        parts.append(MESSAGES[f"add_tail_tier_{tier}"])
+    return " ".join(parts)
+
+
 def process_add(user_id, text, rules):
     """Handle a pasted link. done=False means the link was unusable and the bot should keep waiting
     so the user can send another one. After a successful follow on an early-access site where the
@@ -553,6 +637,9 @@ def process_add(user_id, text, rules):
         return AddOutcome(fmt("already", title=title), True)
 
     reply = fmt("added", title=title, site=site_name(rules, site_key))
+    tail = add_tail(site_rules_of(rules, site_key), site_name(rules, site_key))
+    if tail:
+        reply += "\n\n" + esc(tail)
     if summary and timing_capable(rules, site_key):
         try:
             if database.get_user_tier(user_id, summary["web_id"]) is None:
@@ -1084,7 +1171,7 @@ async def handle_site(query, user, web_id, rules):
     if group is None:
         await edit(query, MESSAGES["not_found"])
         return
-    text, markup = site_view(group)
+    text, markup = site_view(group, rules)
     await edit_chunked(query, text, markup)
 
 

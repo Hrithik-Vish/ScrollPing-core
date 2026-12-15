@@ -81,6 +81,7 @@ def test_new_chapter_produces_update_with_reader_url(novels):
         "novel_name": "the-archmages-restaurant",
         "latest_chap": 157.0,
         "chapter_url": "https://www.mgeko.cc/reader/en/the-archmages-restaurant-chapter-157-eng-li/",
+        "link_tier": 1,
         "display_title": "The Archmage's Restaurant",
         "access_state": "free",
         "unlock_at": None,

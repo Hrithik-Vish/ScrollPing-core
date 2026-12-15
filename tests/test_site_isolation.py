@@ -6,11 +6,13 @@
 """
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 import main
+from src import parsing
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
@@ -84,13 +86,19 @@ def test_real_non_html_sites_are_skipped_without_any_fetch(pipeline):
     assert pipeline["fetch"] == []
 
 
-def test_real_supported_sites_are_not_skipped(pipeline):
+def test_real_supported_sites_are_not_skipped(pipeline, monkeypatch):
+    now = datetime(2026, 12, 11, 20, 25, tzinfo=timezone.utc)                      # a Friday: pins which pages a multi-page site fetches
+    monkeypatch.setattr(main, "utc_now", lambda: now)
     html_urls = [url for url, rules in REAL_RULES.items() if rules["mode"] in main.SUPPORTED_MODES]
-    assert len(html_urls) == 5  # four html sites + mgeko (html_li_block)
+    assert len(html_urls) == 9  # four html sites + mgeko and manhuaplus.top (html_li_block) + flamecomics, comix and tappytoon (json_in_html)
 
     for url in html_urls:
         assert main.process_website(1, url, REAL_RULES)["status"] != "skipped"
-    assert pipeline["fetch"] == html_urls
+    expected = []
+    for url in html_urls:                         # one fetch per site, except a site that names its pages for this run
+        expected += parsing.pages_to_fetch(REAL_RULES[url], now) or [url]
+    assert pipeline["fetch"] == expected
+    assert "https://www.tappytoon.com/en/comics/daily/fri" in expected and "https://www.tappytoon.com/" not in expected
 
 
 # ---------------------------------------------------------------- finding_updated_novels isolation

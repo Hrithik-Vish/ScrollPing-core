@@ -21,7 +21,7 @@ The pure decisions about **who is notified, when, and with what badge** (no netw
 An unrecognised timing value is treated as no override. Times may be datetimes or ISO text (a trailing `Z` is fine); naive datetimes are taken as UTC.
 
 ## `build_queue_records(rows, recipients, tiers, now)`
-One record per (updated chapter, recipient): `user_id`, `novel_id`, `chapter` (float), `chapter_url`, `access_state`, `unlock_at`, `due_at`, `status = pending`.
+One record per (updated chapter, recipient): `user_id`, `novel_id`, `chapter` (float), `chapter_url`, `link_tier` (1 to 3; 1 when the row does not say), `access_state`, `unlock_at`, `due_at`, `status = pending`.
 - Every record has **exactly the same keys** (a PostgREST batch insert requires that).
 - The recipient's tier is looked up as `tiers[(user_id, row["web_id"])]`, default standard, so a member of one site is not treated as a member on another.
 - `unlock_at` is stored only for locked rows (free rows can carry an old timestamp from the site that means nothing).

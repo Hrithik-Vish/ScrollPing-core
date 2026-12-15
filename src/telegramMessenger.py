@@ -7,7 +7,8 @@ Public entry point: send_all(batches, delivery, rules=None, now=None) -> summary
                 "chapter_url", "access_state", "unlock_at", ...}
     delivery = object with ack_sent(ids), release(ids, error_text), mark_dead(ids, error_text),
                blocked(chat_id, ids)          (main.QueueDelivery; tests pass a recorder)
-    rules    = site_parse_rules.json contents (only used for each site's display_name)
+    rules    = site_parse_rules.json contents (per site: display_name, link_tier = the site's usual link kind,
+               show_chapter_number; all optional)
     now      = a datetime, only for the "free in ~5h" badge (defaults to the current time)
 
     summary  = {"sent": rows delivered, "blocked": users who blocked the bot,
@@ -82,7 +83,12 @@ MAX_FLOOD_WAIT = 60          # never sleep longer than this inline (seconds)
 MAX_RETRY_ROUNDS = 3         # passes over the deferred retry queue
 ROUND_DELAY = 5              # pause before each retry round (seconds)
 
-HEADER = "\U0001F4DA New chapters"
+HEADER = "\U0001F514 New chapters"
+
+# What a line says when its link is of a lower kind than the site usually gives (link_tier 2 or 3; tier 1 is the
+# direct chapter link and never needs a tag). Only a line that fell BELOW its site's usual tier carries the tag.
+LINK_TAGS = {2: "title page", 3: "site home"}
+NEW_CHAPTER = "new chapter"      # the label of a site whose rule says show_chapter_number: false
 
 # Statuses that are worth trying again later. Everything else is final.
 RETRYABLE = ("network", "rate_limited", "unknown")
@@ -149,24 +155,58 @@ def _chapter_of(row):
     return row.get("chapter") if row.get("chapter") is not None else row.get("latest_chap")
 
 
-def _format_line(row, now):
-    """One novel -> one HTML line: bullet, linked title, chapter number, badge."""
+def _site_rules(row, rules):
+    """The rules of the row's site, or {} (a site without rules behaves like a plain tier-1 site)."""
+    site = (rules or {}).get(row.get("web_domain_name"))
+    return site if isinstance(site, dict) else {}
+
+
+def _tier(value):
+    """A link tier as 1, 2 or 3; anything else (missing, odd, a bool) counts as 1, the direct chapter link."""
+    return value if type(value) is int and value in (1, 2, 3) else 1
+
+
+def shows_chapter_number(site):
+    """False only when the site's rule says show_chapter_number: false (tappytoon: its number is a count)."""
+    return (site or {}).get("show_chapter_number") is not False
+
+
+def usual_tier(site):
+    """The link kind a site usually gives: its rule's link_tier (1 chapter link, 2 title page, 3 site home), 1 when it
+    declares none."""
+    return _tier((site or {}).get("link_tier"))
+
+
+def _line_parts(row, rules, now):
+    """The pieces of one novel's line, shared by the HTML line and the plain-text fallback so they cannot drift:
+    {"title", "url", "label", "extra"}. label is "Ch. 156", or "new chapter" for a site without chapter numbers;
+    extra is what follows it: the lock badge, then the link tag (" \u00B7 title page") when the row's link kind
+    is lower than the site's usual one."""
+    site = _site_rules(row, rules)
+    label = f"Ch. {_format_chapter(_chapter_of(row))}" if shows_chapter_number(site) else NEW_CHAPTER
+    extra = scheduling.badge_for(row, now)
+    tier = _tier(row.get("link_tier"))
+    if tier > usual_tier(site):                         # below the site's usual kind, so tier is 2 or 3 here
+        extra += f" \u00B7 {LINK_TAGS[tier]}"
+    return {"title": _display_title(row), "url": _safe_url(row), "label": label, "extra": extra}
+
+
+def _format_line(row, now, rules=None):
+    """One novel -> one HTML line: bullet, linked title, chapter label, badge, tag."""
+    parts = _line_parts(row, rules, now)
     # Text nodes only need & < > escaped; quotes matter only inside the href (below). Leaving them
     # alone also avoids numeric entities such as &#x27; in every apostrophe.
-    name = html.escape(_display_title(row), quote=False)
-    url = _safe_url(row)
-    if url:
+    name = html.escape(parts["title"], quote=False)
+    if parts["url"]:
         # quote=True also escapes " so the URL cannot break out of href="..."
-        title = f'<a href="{html.escape(url, quote=True)}">{name}</a>'
-    else:
-        title = name
-    badge = scheduling.badge_for(row, now)
-    return f"\u2022 {title} \u2014 Ch. {_format_chapter(_chapter_of(row))}{badge}"
+        name = f'<a href="{html.escape(parts["url"], quote=True)}">{name}</a>'
+    return f"\u2022 {name} \u2014 {parts['label']}{parts['extra']}"
 
 
-def _plain_text(row, now):
+def _plain_text(row, now, rules=None):
     """The last-resort version of one row: no markup at all, the URL on its own line."""
-    text = f"{_display_title(row)} \u2014 Ch. {_format_chapter(_chapter_of(row))}{scheduling.badge_for(row, now)}"
+    parts = _line_parts(row, rules, now)
+    text = f"{parts['title']} \u2014 {parts['label']}{parts['extra']}"
     url = str(row.get("chapter_url") or "").strip()
     return f"{text}\n{url}" if url else text
 
@@ -184,11 +224,14 @@ def _site_name(domain, rules):
     return urlparse(str(domain or "")).netloc or str(domain or "") or "Unknown site"
 
 
-def _sort_key(row):
-    try:
-        chapter = float(_chapter_of(row))
-    except (TypeError, ValueError):
-        chapter = 0.0
+def _sort_key(row, rules=None):
+    """Title A-Z, then chapter. A site without chapter numbers sorts on the title alone (its stored number is a count)."""
+    chapter = 0.0
+    if shows_chapter_number(_site_rules(row, rules)):
+        try:
+            chapter = float(_chapter_of(row))
+        except (TypeError, ValueError):
+            chapter = 0.0
     return (_display_title(row).casefold(), chapter)
 
 
@@ -224,8 +267,8 @@ def build_message(rows, rules, now):
     for name, domain in sites:
         heading = f"\n<b>{html.escape(name, quote=False)}</b>"       # the leading newline makes the blank line
         needs_heading = True
-        for row in sorted(by_site[domain], key=_sort_key):
-            line = _format_line(row, now)
+        for row in sorted(by_site[domain], key=lambda r: _sort_key(r, rules)):
+            line = _format_line(row, now, rules)
             cost = len(line) + 1 + ((len(heading) + 1) if needs_heading else 0)
             if current["lines"] and length + cost > budget:
                 flush()
@@ -431,7 +474,7 @@ class _Run:
         elif job.stage in ("chunk", "row_html"):
             row = job.rows[0]
             plain = Job(
-                job.chat_id, job.row_ids, _plain_text(row, self.now),
+                job.chat_id, job.row_ids, _plain_text(row, self.now, self.rules),
                 rows=job.rows, parse_mode=None, notify=job.notify, stage="row_plain", attempts=job.attempts,
             )
             status, detail = await self.attempt(plain)
@@ -555,13 +598,20 @@ async def _send_admin_async(chat_ids, text, token):
     return {"delivered": delivered, "failed": failed}
 
 
-def send_admin(chat_ids, text):
-    """Send one HTML text to each admin chat, with the same retries as user messages.
-    Returns {"delivered": admins reached, "failed": admins not reached} (counts only). Callers act
-    only on delivered > 0: an alert is marked as reported, and the digest marked as sent, only then.
-    Raises RuntimeError without a token and InvalidToken for a rejected one, like send_all."""
+def send_text(chat_ids, text):
+    """Send one HTML text to each chat, with the same retries and pacing as user messages. For messages that are not
+    novel alerts: the admin messages and the outage notices to a site's followers.
+    Returns {"delivered": chats reached, "failed": chats not reached} (counts only). Callers act only on
+    delivered > 0. Raises RuntimeError without a token and InvalidToken for a rejected one, like send_all."""
     token = get_token()
     ids = list(dict.fromkeys(chat_ids or []))
     if not ids:
         return {"delivered": 0, "failed": 0}
     return asyncio.run(_send_admin_async(ids, text, token))
+
+
+def send_admin(chat_ids, text):
+    """Send one HTML text to each admin chat (send_text). Returns {"delivered": admins reached, "failed": admins not
+    reached} (counts only). Callers act only on delivered > 0: an alert is marked as reported, and the digest marked as
+    sent, only then."""
+    return send_text(chat_ids, text)

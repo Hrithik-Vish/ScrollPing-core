@@ -17,7 +17,7 @@ Fetches the raw HTML of a site URL, in a way that lets the shared `retry()` help
 Network errors (`ConnectionError`, `ConnectTimeout`, `ReadTimeout`, any `RequestException`) are **not caught here**; they propagate to the caller.
 
 ### How the caller uses it
-`process_website` calls `retry(fetching.fetch_html, 3, web_url)`:
+`process_website` calls `retry(fetching.fetch_html, 3, web_url)` (a site with `fetch_pages` does the same for each of its pages, one after the other):
 - temporary problem → exception → `retry` sleeps 5 s and tries again, up to 3 attempts, then returns `[]`;
 - permanent error → `""` → returned immediately, no retry;
 - either way `process_website` checks the result with a simple falsy test and skips the site for this run.
@@ -28,7 +28,7 @@ The first version caught every exception and returned `""`. That looked tidy, bu
 
 ## Known constraints
 - No retry logic inside `fetch_html` itself — retries belong to the caller.
-- A User-Agent alone doesn't defeat Cloudflare on harder sites (e.g. flamecomics.xyz) — those were dropped from V1 rather than "fixed" here. MangaDex now sits behind a browser-verification page; it is deferred until V1 is finalized.
+- A User-Agent alone doesn't defeat Cloudflare on harder sites. flamecomics.xyz was dropped from V1 for that reason and was added in Dec 2026 after the probe showed it answering normally; mgeko.cc went behind Cloudflare for about 38 hours (Dec 10 to 12, 2026) and came back. A site that goes behind a check shows as `failed` and, after three runs, raises the admin alert; nothing here tries to defeat it. MangaDex now sits behind a browser-verification page; it is deferred until V1 is finalized.
 - Invalid URLs (bad scheme, typos in the DB) also raise and get retried 3 times — harmless, just ~10 s.
 
 ## Site reference (commented block in the file)
