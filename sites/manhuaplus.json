@@ -1,0 +1,19 @@
+{
+  "url": "https://manhuaplus.top/",
+  "parser": "manhuaplus",
+  "mode": "html_li_block",
+  "display_name": "Manhuaplus",
+  "item_selector": ".center-side .item",
+  "identity_selector": "h3 a.jtip",
+  "identity_attr": "href",
+  "chapter_text_selector": "ul.comic-item li.chapter a",
+  "chapter_regex": "Chapter\\s+(\\d+(?:\\.\\d+)?)",
+  "chapter_url_from": "chapter_anchor",
+  "title_url_template": "/manga/{slug}",
+  "link_tier": 1,
+  "base_url": "https://manhuaplus.top",
+  "novel_link_patterns": [
+    "^/manga/(?P<slug>[^/]+)(?:/.*)?$"
+  ],
+  "title_selector": "h3 a.jtip"
+}

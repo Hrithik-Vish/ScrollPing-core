@@ -32,4 +32,4 @@ The first version caught every exception and returned `""`. That looked tidy, bu
 - Invalid URLs (bad scheme, typos in the DB) also raise and get retried 3 times — harmless, just ~10 s.
 
 ## Site reference (commented block in the file)
-A list of fetch-tested sites with `site_name`, `url`, `priority` and `mode`. It is reference data that became [[site_parse_rules.json]], not active code.
+A list of fetch-tested sites with `site_name`, `url`, `priority` and `mode`. It is reference data that became the files in `sites/`, not active code.

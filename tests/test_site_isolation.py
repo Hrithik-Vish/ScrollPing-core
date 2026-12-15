@@ -9,13 +9,14 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
 from src import parsing
 
 ROOT = Path(__file__).resolve().parent.parent
-REAL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+REAL_RULES = load_site_rules()
 
 GOOD_URL = "https://example.org/"
 GOOD_RULES = {

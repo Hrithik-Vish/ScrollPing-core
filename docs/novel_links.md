@@ -53,7 +53,7 @@ Current patterns, one per link shape:
 **Verified against real captured pages (the scraper and the bot produce the same slug for every item):** manhuaplus.top, flamecomics.xyz, comix.li and tappytoon.com. **Verified with real links:** asurascans.com and hivetoons.org (live bot test). **Inferred from chapter URL shapes, worth one real paste each:** kunmanga.online, vortexscans.org, mgeko.cc. A wrong pattern fails safe: the user gets "that is not a novel or chapter page" and nothing is stored.
 
 ## Adding a site
-1. Add its rules entry (with `base_url`) to `site_parse_rules.json`.
+1. Add its file `sites/<name>.json` (with `url` and `base_url`) and list it in `sites/_order.json`.
 2. Add `novel_link_patterns` with a `(?P<slug>...)` group, and `slug_hash_strip_regex` if the site suffixes slugs.
 3. Add a case to `tests/test_novel_links.py`. A guard test already checks every pattern compiles and has a `slug` group. If the site's real slugs use other characters than the relaxed tier allows, widen `RELAXED_SLUG_RE` deliberately and add them to the tests.
 4. Remember the scraper must produce the same slug from the site's own chapter links: `tests/test_parse_page.py` checks that for every fixture.

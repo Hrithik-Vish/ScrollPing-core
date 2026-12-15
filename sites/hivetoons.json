@@ -1,0 +1,19 @@
+{
+  "url": "https://hivetoons.org/",
+  "parser": "hivetoons",
+  "mode": "html",
+  "display_name": "Hive Toons",
+  "segment_count": 3,
+  "chapter_regex": "chapter[/-](\\d+(\\.\\d+)?)",
+  "base_url": "https://hivetoons.org",
+  "novel_link_patterns": [
+    "^/series/(?P<slug>[^/]+)(?:/.*)?$"
+  ],
+  "title_selector": "a.line-clamp-2",
+  "title_attr": "title",
+  "lock_badge": {
+    "type": "html_class",
+    "locked_class": "paid-chapter-row",
+    "marker_selector": "svg.lucide-lock"
+  }
+}

@@ -856,7 +856,7 @@ def count_orphan_auth_users():
 
 
 def get_or_create_website(web_domain_name):
-    """web_domain_name is a key from site_parse_rules.json (trusted config, never user input).
+    """web_domain_name is a key from the site files in sites/ (trusted config, never user input).
     The weekly cron deletes websites that have no novels, so the row may be missing even for a
     supported site; it is simply recreated here."""
     res = supabase.table("websites").select("id").eq("web_domain_name", web_domain_name).execute()

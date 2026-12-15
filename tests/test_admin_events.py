@@ -6,13 +6,14 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
 from src import admin
 
 NOW = datetime(2026, 11, 10, 18, 5, 20, tzinfo=timezone.utc)          # 23:35 IST
-RULES = json.loads((Path(__file__).resolve().parent.parent / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 ASURA, HIVE, VORTEX = "https://asurascans.com/", "https://hivetoons.org/", "https://vortexscans.org/"
 MANHUA, COMIX, TAPPY = "https://manhuaplus.top/", "https://comix.li/", "https://www.tappytoon.com/"
 

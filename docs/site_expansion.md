@@ -30,7 +30,7 @@ Every notification carries one link and says which kind it is (`link_tier` on th
 Only three consecutive `failed` runs raise an admin alert; `degraded` shows in the daily digest.
 
 ## Adding another site of each kind
-1. Save the real page (from a runner, not your own machine) as a trimmed fixture under `tests/fixtures/` and add the rule to `site_parse_rules.json` **and** `docs/site_parse_rules.json` (a test checks they are identical). New sites go at the end: the order is the order shown to users.
+1. Save the real page (from a runner, not your own machine) as a trimmed fixture under `tests/fixtures/` and add `sites/<name>.json` (with `url` and `"parser": "<name>"`) and `src/parsers/<name>.py` (copy the file of a site of the same mode), and list the name in `sites/_order.json`. New sites go at the end: the order is the order shown to users.
 2. Pick the mode: list blocks in the HTML (`html_li_block`), JSON in a script tag (`json_in_html`), plain chapter links (`html`).
 3. Give `novel_link_patterns` that match the site's link shapes; `tests/test_parse_page.py` checks that the scraper and `/add` produce the same slug for every fixture item.
 4. Decide the starting link tier and what each fallback tier is; decide whether a jump guard makes sense.

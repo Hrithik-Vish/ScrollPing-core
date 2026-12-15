@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 from src import bot, botadmin, database
@@ -13,7 +14,7 @@ from src.database import Registration
 from src.ratelimiter import TokenBucketLimiter
 
 ROOT = Path(__file__).resolve().parent.parent
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 
 ADMIN = 111
 OTHER_ADMIN = 222

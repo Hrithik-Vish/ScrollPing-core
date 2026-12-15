@@ -13,6 +13,7 @@ items. The full 36-card page was checked by hand when the site was added.
 import json
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from bs4 import BeautifulSoup
 
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "manhuaplus_top_latest.html"
 URL = "https://manhuaplus.top/"
 BASE = "https://manhuaplus.top"
-ALL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+ALL_RULES = load_site_rules()
 RULES = ALL_RULES[URL]
 
 

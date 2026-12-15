@@ -61,7 +61,7 @@ create table scraper_logs (
 - **`users.telegram_user_id` is unique.** Telegram's id is the identity; without the constraint a double `/start` could create two users for one person.
 - **`novels (web_id, novel_name)` is unique.** The same slug can exist on two sites, but not twice on one: `fetch_novels` keys by slug per site, and a duplicate would silently shadow the other.
 - **`latest_chap` is `not null default -1`.** `-1` means "not seen on the site yet" (a novel is created when someone follows it, before the scraper has seen it). It is below every real chapter including 0, so the compare code needs no null handling. Whatever creates a novel must **omit** the column on insert: sending `None` writes a real null (and fails the `not null`); the follow function omits it. Anything that displays chapters must treat `-1` as "not seen on the site's updates yet".
-- **`websites.web_domain_name` is unique** because the bot can recreate a website row on demand (the weekly job deletes websites with no novels). The value is exactly the key used in `site_parse_rules.json`.
+- **`websites.web_domain_name` is unique** because the bot can recreate a website row on demand (the weekly job deletes websites with no novels). The value is exactly the key used in `the site files in sites/`.
 - **`users.status`** (`active` / `paused`) backs `/stop`: the recipient read and the queue's claim function only consider active users. A user who blocks the bot is paused automatically.
 - **`novels.latest_chap`** was an `int` and became `numeric(7,2)` for half-chapters (`66.5`) and mgeko's `26.3` style sub-chapters.
 

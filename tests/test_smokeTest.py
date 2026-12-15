@@ -17,6 +17,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from dotenv import load_dotenv
 
@@ -57,7 +58,7 @@ def my_chat_id():
 
 @pytest.fixture
 def rules():
-    return json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+    return load_site_rules()
 
 
 def claimed(i, domain, name, title, chapter, url, access_state="free", unlock_at=None, link_tier=1):

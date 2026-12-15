@@ -8,6 +8,7 @@ site was added. Generic behaviour of the mode is tested in test_json_in_html.py.
 import json
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from bs4 import BeautifulSoup
 
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "flamecomics_latest.html"
 URL = "https://flamecomics.xyz/"
 BASE = "https://flamecomics.xyz"
-ALL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+ALL_RULES = load_site_rules()
 RULES = ALL_RULES[URL]
 
 

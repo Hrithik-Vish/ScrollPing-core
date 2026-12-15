@@ -10,6 +10,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 
 import main
@@ -21,7 +22,7 @@ REAL_SEND_ALL = tm.send_all          # captured before the fixture replaces it w
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+RULES = load_site_rules()
 
 ASURA = "https://asurascans.com/"
 HIVE = "https://hivetoons.org/"

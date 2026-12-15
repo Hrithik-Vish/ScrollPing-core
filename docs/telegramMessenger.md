@@ -18,7 +18,7 @@ batches  {telegram_id: [claimed row, ...]}      (main.group_claimed)
 row      {"notification_id", "novel_name", "display_title", "web_domain_name", "chapter",
           "chapter_url", "link_tier", "access_state", "unlock_at", ...}
 delivery ack_sent(ids) · release(ids, error_text) · mark_dead(ids, error_text) · blocked(chat_id, ids)
-rules    site_parse_rules.json (per site, all optional: display_name, link_tier = the site's usual link kind,
+rules    the site files in sites/ (per site, all optional: display_name, link_tier = the site's usual link kind,
          show_chapter_number)
 now      for the "free in ~5h" badge (main passes the run's clock; defaults to the current time)
 summary  {"sent", "blocked", "bad_request", "failed", "retried"}   all integers

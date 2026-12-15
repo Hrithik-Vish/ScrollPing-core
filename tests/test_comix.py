@@ -9,6 +9,7 @@ test_json_in_html.py.
 import json
 from pathlib import Path
 
+from src.sites import load_rules as load_site_rules
 import pytest
 from bs4 import BeautifulSoup
 
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "comix_latest.html"
 URL = "https://comix.li/"
 BASE = "https://comix.li"
-ALL_RULES = json.loads((ROOT / "site_parse_rules.json").read_text(encoding="utf-8"))
+ALL_RULES = load_site_rules()
 RULES = ALL_RULES[URL]
 
 

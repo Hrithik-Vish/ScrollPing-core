@@ -1,0 +1,43 @@
+{
+  "url": "https://www.tappytoon.com/",
+  "parser": "tappytoon",
+  "mode": "json_in_html",
+  "display_name": "Tappytoon",
+  "base_url": "https://www.tappytoon.com",
+  "novel_link_patterns": [
+    "^/en/book/(?P<slug>[^/]+)(?:/.*)?$"
+  ],
+  "link_tier": 2,
+  "title_url_template": "/en/book/{slug}",
+  "show_chapter_number": false,
+  "message_profile": "release_only",
+  "fetch_pages": {
+    "by_weekday": {
+      "mon": "https://www.tappytoon.com/en/comics/daily/mon",
+      "tue": "https://www.tappytoon.com/en/comics/daily/tue",
+      "wed": "https://www.tappytoon.com/en/comics/daily/wed",
+      "thu": "https://www.tappytoon.com/en/comics/daily/thu",
+      "fri": "https://www.tappytoon.com/en/comics/daily/fri",
+      "sat": "https://www.tappytoon.com/en/comics/daily/sat",
+      "sun": "https://www.tappytoon.com/en/comics/daily/sun"
+    },
+    "days_back": 2
+  },
+  "json_source": {
+    "script_selector": "script#__NEXT_DATA__",
+    "list_path": [
+      "props",
+      "initialState",
+      "entities",
+      "comics",
+      {
+        "values": true
+      }
+    ],
+    "slug_field": "slug",
+    "title_field": "title",
+    "chapter_field": "totalChaptersCount",
+    "released_flag_field": "isFlagUp",
+    "released_time_field": "newestChapterAccessibleAt"
+  }
+}

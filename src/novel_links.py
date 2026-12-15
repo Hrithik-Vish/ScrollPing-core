@@ -6,7 +6,7 @@
     parse_novel_link("https://example.com/x", rules)
     -> {"ok": False, "reason": "unsupported_site"}
 
-Everything site-specific lives in site_parse_rules.json, never here:
+Everything site-specific lives in the site files in sites/, never here:
   base_url             scheme + host of the site (its host is what a pasted link is matched on)
   novel_link_patterns  regexes (each with a named group "slug") run against the link's path
   slug_hash_strip_regex  optional; the same hash-stripping compilation_fnct applies, so the

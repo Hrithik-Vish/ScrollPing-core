@@ -1,0 +1,18 @@
+{
+  "url": "https://www.mgeko.cc/jumbo/manga/",
+  "parser": "mgeko",
+  "mode": "html_li_block",
+  "display_name": "mgeko",
+  "item_selector": "li.novel-item",
+  "identity_selector": "a.list-body",
+  "identity_attr": "href",
+  "chapter_text_selector": "h5.chapter-title",
+  "chapter_regex": "Chapter\\s+(\\d+(?:-\\d+)?)",
+  "chapter_url_template": "/reader/en/{slug}-chapter-{chapter}-eng-li/",
+  "base_url": "https://www.mgeko.cc",
+  "novel_link_patterns": [
+    "^/manga/(?P<slug>[^/]+)(?:/.*)?$",
+    "^/reader/[a-z]{2}/(?P<slug>[a-z0-9-]+?)-chapter-\\d+(?:-\\d+)?-eng-li/?$"
+  ],
+  "title_selector": "h4.novel-title"
+}

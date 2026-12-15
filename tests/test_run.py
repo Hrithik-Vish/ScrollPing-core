@@ -44,7 +44,7 @@ OK_SUMMARY = {"sent": 1, "blocked": 0, "bad_request": 0, "failed": 0, "retried":
 @pytest.fixture
 def pipeline(monkeypatch):
     """Fake every collaborator of run(); tests tweak `state` to change behaviour."""
-    monkeypatch.chdir(ROOT)  # run() opens site_parse_rules.json by relative path
+    monkeypatch.chdir(ROOT)  # run() loads the rules from sites/
 
     state = {
         "events": [],
@@ -387,13 +387,13 @@ def test_titles_are_synced_before_the_chapter_work_and_never_when_there_are_none
 def test_rules_problems_are_printed_but_the_run_continues(pipeline, monkeypatch, capsys):
     monkeypatch.setattr(main.parsing, "validate_rules", lambda rules: ["https://x/: chapter_regex is missing"])
     main.run()
-    assert "site_parse_rules.json: https://x/: chapter_regex is missing" in capsys.readouterr().out
+    assert "sites/: https://x/: chapter_regex is missing" in capsys.readouterr().out
     assert pipeline["flipped_with"] == [42]
 
 
 def test_the_real_rules_file_produces_no_validation_messages(pipeline, capsys):
     main.run()
-    assert "site_parse_rules.json:" not in capsys.readouterr().out
+    assert "sites/:" not in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- send results
