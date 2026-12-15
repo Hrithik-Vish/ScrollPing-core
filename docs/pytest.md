@@ -1,13 +1,13 @@
 # Testing (pytest) and CI
 
-**State:** 1,623 tests pass and 9 are skipped by design (manual smoke tests that talk to your real Telegram chat or database). The suite runs in a few seconds, needs no real credentials, and never touches the network. A clean virtual environment built from `requirements.txt` runs it green.
+**State:** 2,531 tests pass and 9 are skipped by design (manual smoke tests that talk to your real Telegram chat or database). The suite runs in a few seconds, needs no real credentials, and never touches the network. A clean virtual environment built from `requirements.txt` runs it green.
 
 ## Layout
 ```
 pytest.ini                        # [pytest] pythonpath = . / testpaths = tests
 tests/
 ├── conftest.py                   # dummy env vars (and an empty ADMIN_TELEGRAM_USER_IDS) so `import main` works
-├── fixtures/                     # trimmed real captures: asura/hive/vortex/kun/mgeko _latest.html, real_links.json
+├── fixtures/                     # trimmed real captures: asura/hive/vortex/kun/mgeko/manhuaplus_top/flamecomics/comix _latest.html, tappytoon_{fri,thu,wed}.html, real_links.json
 ├── test_parse_page.py            # parse_page, the asura island, classify_site, validate_rules, the real rules file
 ├── test_scheduling.py            # resolve_due_at, build_queue_records, badge_for
 ├── test_admin.py                 # admin ids, digest schedule (incl. a simulated week), alert/digest text
@@ -22,17 +22,28 @@ tests/
 ├── test_main.py                  # retry, compilation, title updates, process_website results, dispatch helpers
 ├── test_run.py                   # run(): the order of the steps and each step's failure handling
 ├── test_admin_step.py            # main.run_admin_tasks: alerts and the digest, database and Telegram faked
+├── test_admin_events.py          # plain-words reasons, the attention block, fallback/held/all-clear alerts, site_events, sending them
+├── test_outages.py               # the outage notice: plan, state, wording, main.run_outage_notices with the database and Telegram faked
 ├── test_admin_feedback.py        # the digest's feedback section: layout, collapse, unreachable, length fallback
 ├── test_pipeline_flow.py         # the whole pipeline over the real fixtures with an in-memory queue
 ├── test_preview_run.py           # scripts/preview_run.py: strictly read-only, and what it reports
 ├── test_site_isolation.py        # skipped sites, per-site isolation
 ├── test_mgeko.py                 # li-block parsing and compilation
+├── test_manhuaplus.py            # manhuaplus.top: real cards, chapter-anchor links, tiers, mixed-case slug, /add agreement
+├── test_flamecomics.py           # flamecomics.xyz: real JSON, token links, block lookup by title, failure modes
+├── test_comix.py                 # comix.li: key lookup among decoy lists, tier 2 links, jump guard, window
+├── test_tappytoon.py             # tappytoon.com: three real day pages, release signal, UTC page choice, partial failures
+├── test_json_in_html.py          # the json_in_html mode in general: paths, hostile values, tiers, release signal, page plan, merge, validation
+├── test_link_tiers.py            # resolve_link, per-item tiers, the run flag, the chapter-jump guard, their rule validation
+├── test_site_expansion_db.py     # link_tier in queue records, record_site_result's fallback argument
 ├── test_fetching.py              # fetch_html + retry working together
 ├── test_telegram_messenger.py    # build_message, send_all, send_admin with a scripted FakeBot
+├── test_alert_wording.py         # alert line tags by link kind, new chapter label, plain-text agreement, sorting, the rules' wording flags
 ├── test_novel_links.py           # link -> (site, slug), slug tiers, title helpers, against the real rules file
 ├── test_ratelimiter.py           # token bucket with a fake clock
 ├── test_bot_database.py          # bot-side database functions against a scripted fake Supabase
 ├── test_bot.py                   # bot helpers, views, every handler and callback, lifecycle, HTML escaping
+├── test_site_wording.py          # per-site wording in the bot: profiles, labels, /list and novel pages, /add notes, /help notes
 ├── test_health.py                # the /health endpoint, with real HTTP requests on a free local port
 ├── test_feedback.py              # feedback.py helpers and database calls with a fake client, the /feedback handlers
 ├── test_smokeTest.py             # MANUAL: sends real Telegram messages (skipped by default)
@@ -65,12 +76,16 @@ tests/
 - **`test_hardening.py`** — `safelog` (every secret shape masked, ordinary numbers kept, `SCROLLPING_DEBUG`, the log filter on a real handler, a failing database call and `retry` print nothing secret); slugs with each control or whitespace character after decoding (`%0A`, `%00`, NBSP, U+2028...); `same_site_url` against user-info, backslash, port and scheme tricks and hostile asura entries; **real local HTTP servers** for the fetch limits (size cap, slow trickle deadline, same-host redirects only, loops) and the health server's idle timeout; the limiter cap, purge interval and protected admins; sign-up edges (a leftover auth user is reused, cleanup retried three times) and verified account deletion; `schema_checks.sql` is read-only; the privacy note, no stored names, the single contact address; the Dockerfile, `.gitignore` and the public docs.\n- **`test_repo_files.py`** — every workflow: actions pinned to full commit SHAs with the tag in a comment, one SHA per action, read-only token, no artifact upload, pip installs are requirement files or exact pins, secrets only in `scraper.yml` and only as environment variables; `scraper.yml` runs in `production` and installs runtime requirements only; `requirements.txt` has no test packages and everything is pinned; `requirements-dev.txt` includes it; CI, Dockerfile and Render install the right file; no runtime code imports pytest; Dependabot covers both ecosystems weekly; the heartbeat (off unless an https URL is set, one quick GET without redirects, never prints the URL, never fails a run, sent only after a clean run and after the log flip); the quieter `on_error` (network trouble is one warning, `BadRequest` stays an error); `last_scrape_age_minutes` and the `/admin status` line.
 - **`test_site_ceiling.py`** — the digest warns at 80% and 100% of the per-site novel limit and prints nothing below it; odd or missing counts never crash it; the site name is escaped; one light exact count per site, a site that cannot be counted is left out, and the counts reach the daily digest from `run_admin_tasks`.
 - **`test_scheduling.py`** — the full `resolve_due_at` matrix, `build_queue_records` (uniform keys, per-site tiers, unlock stored only for locked rows, duplicates, no mutation), `badge_for` and `format_remaining` edges, and that the badge follows the time of sending.
-- **`test_admin.py` / `test_admin_step.py` / `test_admin_feedback.py`** — see [[admin]]. `tests/conftest.py` also empties the three `FEEDBACK_*` variables, so a real `.env` can never make a test reach the real feedback project.
+- **`test_admin.py` / `test_admin_step.py` / `test_admin_feedback.py`** — see [[admin]].
+- **`test_outages.py`** — the pure rules of [[outages]] (threshold of six, once per outage, skipped and unrecorded sites, junk input), the saved state read tolerantly, the exact words of both notices and their escaping, and `main.run_outage_notices`: told once and remembered, the back notice and a second outage, no followers, paused or unreadable flag, unreadable state or followers, nobody reached (retried) versus one reached, a failed save, several sites, and that no error text, id or site name reaches the log. `test_run.py` checks the step runs after the admin step with the results and recorded answers; `test_scraper_database.py` covers `site_follower_chat_ids`; `test_telegram_messenger.py` covers `send_text`.
+- **`test_admin_events.py`** — every degraded reason in plain words (single, combined, unknown, empty, long), the digest's needs-attention block (order, counts, escaping, length), the exact text of the fallback, held and all-clear messages, `site_events` for every case of its three events (once-per-episode rules, unreadable history, unrecorded or skipped sites), and `send_site_events` / `run_admin_tasks` with Telegram faked (order after the failure alerts, undelivered and breaking events never stop the rest, no error text leaks). `test_run.py` also checks that the health rows are read before the run is recorded and that the events reach step 11. `tests/conftest.py` also empties the three `FEEDBACK_*` variables, so a real `.env` can never make a test reach the real feedback project.
 - **`test_scraper_database.py`** — every scraper-side function: query shape, chunking, retries, fail-soft behaviour, the `SubscriberFetch` holding novels back, queue batches, acknowledgements, blocked users, health and app state (including that `get_app_state` raises).
 - **`test_main.py`** — `retry`; `compilation_fnct` (updates, ordering, fractional chapters, hash kept in the URL, apostrophes, carrying title, lock state and unlock time of the winning item); `find_title_updates`; `process_website` result objects for ok, degraded, failed and skipped paths on real fixtures; real captured links per site; `group_claimed`, `QueueDelivery`, `dispatch_queue`, summaries.
 - **Outage regression (`test_main.py`, `test_pipeline_flow.py`)** — a Telegram outage must cost a failing row exactly **one** attempt per run: the dispatch loop stops after a pass that gave rows back (before this, all 10 passes re-claimed the same rows: 80 send attempts for two users in one run, and the original attempt cap of 5 marked alerts dead within the minute). The flow tests use an in-memory queue that counts attempts like the SQL does, and check an outage over several hourly runs, delivery after recovery, and the cap finally giving up.
 - **`test_run.py`** — the step order, queue before novels (D1), held-back novels, quiet runs still delivering leftovers, site health recording, title sync, rules problems, fatal send errors flipping the log and exiting 1, no token in output, a failed log insert stopping everything, the admin step's place and isolation.
 - **`test_telegram_messenger.py`** — see [[telegramMessenger]].
+- **`test_alert_wording.py`** — the link tag for every pair of site and row tier (and for unreadable tiers), the order of lock badge and tag, `new chapter` for a site without numbers, the HTML line and the plain-text fallback saying exactly the same, the fallback path through `send_all`, the whole approved layout, sorting, and the real rules file (flags present, valid, docs copy identical).
+- **`test_site_wording.py`** — the message profiles (every profile has all its words, the parser's list equals the bot's), chapter labels per site, the `/list` page and a novel's page for comix, tappytoon and plain sites, `/add` notes (and their place before the tier question), `/help` notes, and escaping a site name exactly once.
 - **`test_preview_run.py`** — the preview tool reports sites, the chapters that would be queued with who is told now or later, flags first-sight novels and big jumps, honours the site filter, and **fails if any write or Telegram function is called**.
 - **`test_site_isolation.py`**, **`test_mgeko.py`**, **`test_fetching.py`**, **`test_novel_links.py`**, **`test_ratelimiter.py`**, **`test_health.py`** — as their names say; `test_novel_links.py` includes the two slug tiers with the real hive and vortex slugs, and the title helpers.
 - **`test_feedback.py`** — the keyed hash (stable, salt-dependent, never an empty salt), text checks, link and domain reading (IPs, localhost, ports, `www.`), supported-site detection from the rules file, every database call against a fake client (a read is tried twice, a write never repeated), `process_submit` in its fixed order, the whole `/feedback` flow in the handlers (menu, cap checked at entry and at the tap, timeout restarting, `/cancel`, account deletion removing the id), and one test that pushes real `Update` objects through a real `Application` to check the handler groups.
@@ -82,7 +97,7 @@ Skipped unless `RUN_SMOKE_TESTS=1` is set in the **shell**:
 ```
 RUN_SMOKE_TESTS=1 python -m pytest tests/test_smokeTest.py tests/test_live_database_smoke.py -v -s
 ```
-- **`test_smokeTest.py`** sends real messages to your own chat (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`): the alert layout (badges, `&` and `<` in a title, a title guessed from a slug), a 120-row message that should arrive as numbered chunks with only the first making a sound, and a sample admin alert and digest. Then check Telegram by eye.
+- **`test_smokeTest.py`** sends real messages to your own chat (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`): the alert layout (badges, `&` and `<` in a title, a title guessed from a slug, the link tag and `new chapter` for the newer sites), a 120-row message that should arrive as numbered chunks with only the first making a sound, a sample admin alert, the digest with its needs-attention block and the held-jump, fallback and all-clear messages, and the two outage notices a follower would get. Then check Telegram by eye.
 - **`test_live_database_smoke.py`** reads and writes your real Supabase project (needs `SMOKE_USER_ID` and `SMOKE_NOVEL_ID` for the write tests) and undoes everything: maintenance and queue numbers, the `site_health` join, subscribers, an `app_state` round trip, a queue insert twice (the second ignored), and a novel write that puts `updated_at` back.
 - **The SQL functions** have their own test script, `docs/migrations/001_v1_burnin_tests.sql`, run block by block in the Supabase SQL editor (56 checks, including a two-tab test that two workers never claim the same row). It passed on the real project before the first live run.
 

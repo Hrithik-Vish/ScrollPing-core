@@ -1,6 +1,6 @@
 # main.py — ScrollPing Orchestrator
 
-**Status:** The full pipeline works end to end for 5 of 6 sites (asurascans, hivetoons, kunmanga, vortexscans, mgeko): scrape → compare → queue → update novels → deliver → admin step → close the log row. mangadex is skipped on purpose until its `json` mode is implemented (see [[parsing]]). Covered by [[pytest]] (`tests/test_main.py`, `test_run.py`, `test_site_isolation.py`, `test_mgeko.py`, `test_admin_step.py`, `test_pipeline_flow.py`). Users manage their subscriptions through the separate Telegram command handler, see [[bot]]; `main.py` itself only scrapes and sends.
+**Status:** The full pipeline works end to end for 9 of 10 sites (asurascans, hivetoons, kunmanga, vortexscans, mgeko, manhuaplus.top, flamecomics, comix, tappytoon; see [[site_expansion]]): scrape → compare → queue → update novels → deliver → admin step → close the log row. mangadex is skipped on purpose until its `json` mode is implemented (see [[parsing]]). Covered by [[pytest]] (`tests/test_main.py`, `test_run.py`, `test_site_isolation.py`, `test_mgeko.py`, `test_manhuaplus.py`, `test_flamecomics.py`, `test_comix.py`, `test_tappytoon.py`, `test_json_in_html.py`, `test_link_tiers.py`, `test_site_expansion_db.py`, `test_admin_step.py`, `test_admin_events.py`, `test_outages.py`, `test_pipeline_flow.py`). Users manage their subscriptions through the separate Telegram command handler, see [[bot]]; `main.py` itself only scrapes and sends.
 
 ## Purpose
 Runs one full cycle: gather what changed on every tracked site → decide who must be told, and when → write that to a delivery queue → advance the novels → deliver what is due → tell the admins about problems → mark the run successful.
@@ -12,13 +12,14 @@ Runs one full cycle: gather what changed on every tracked site → decide who mu
 2. **Queue maintenance.** `maintain_queue()` gives back rows a dead run left in `sending` for over 30 minutes, cancels rows whose subscription is no longer `reading`, and expires rows more than 24 hours overdue. Fail-soft: a failure is printed and the run continues.
 3. **Config.** `fetch_websites()`, load `site_parse_rules.json` **once**, run [[parsing]].`validate_rules` and print each problem (the run still continues; a broken site fails on its own).
 4. **Per-site loop.** `finding_updated_novels(...)` returns one **result object** per site (see `process_website`).
-5. **Site health.** For every site that was not `skipped`, `record_site_result(site_id, status, error)` (fail-soft; failures are only counted).
+5. **Site health.** First `fetch_site_health_rows()` reads every site's row as it was before this run (fail-soft, `[]` on error). Then, for every site that was not `skipped`, `record_site_result(site_id, status, error, fallback=...)` (fail-soft; failures are only counted, and the database's answer is kept). `fallback` is the site's `fallback_run` flag (see [[parsing]], link tiers) and is only sent for sites that use link tiers. Finally `admin.site_events(...)` works out what the admin should hear about at once (a sustained fallback, the first run of held jumps, the all-clear after a reported failure); a problem there only prints one line and gives no events.
 6. **Titles.** All sites' `title_updates` go to `sync_novel_titles` in one call. It never touches `updated_at` (decision D4: a title sync must not keep a dead novel alive past the 97-day cleanup).
 7. **Recipients** (only if some chapter changed). `fetch_subscribers_with_preferences(novel_ids, web_id_by_novel)` → recipients (active users, status `reading`, with their per-novel timing), site tiers, and `failed_novel_ids`.
 8. **Queue first (decision D1).** `scheduling.build_queue_records(...)` makes one record per (chapter, recipient) with its own `due_at`, and `insert_queue_records` writes them. Novels whose recipients could not be read, or whose rows failed to insert, are **held back**: they are not advanced, so the chapter is simply detected again next run.
 9. **Novels second.** `update_novels_table(rows not held back)`: one RPC for the whole run. A failed id only means that write did not happen; it never blocks an alert, because the queue already has the rows.
 10. **Deliver.** `dispatch_queue(rules=...)` claims due rows (500 at a time, at most 10 passes), groups them per Telegram user, and hands them to [[telegramMessenger]].`send_all`, which acknowledges every outcome through a `QueueDelivery`. Runs even on a quiet run, because the queue also holds retries and delayed unlocks from earlier runs. **It stops after the first pass in which any row was given back** (a transient failure): a released row is `pending` and due again at once, so another pass in the same run would claim it again, and every claim counts an attempt. Without this rule an outage of a minute or two burned the whole attempt cap and marked the alerts dead; now a failing row is claimed once per run and keeps its attempts for the following hourly runs. `InvalidToken`, a missing token and any unexpected error each print a message and set `notify_failed`.
-11. **Admin step.** `run_admin_tasks(rules, now)`: alerts for sites that failed three or more runs in a row, and the daily digest when due (see below). Wrapped in `try/except`: a problem here never fails an otherwise good run.
+11. **Admin step.** `run_admin_tasks(rules, now, events=...)`: alerts for sites that failed three or more runs in a row, then this run's site events, then the daily digest when due (see below). Wrapped in `try/except`: a problem here never fails an otherwise good run.
+11b. **Outage notices.** `run_outage_notices(results, recorded, rules, now)`: tells the followers of a site once when it has failed six runs in a row, and once when it works again (see [[outages]]). Skipped while sending is paused. Wrapped so that nothing here can fail a run.
 12. **Close the log.** `update_scraper_logs(row_id)` flips the row to `success`. This happens even after a fatal send problem: the scrape and database work did finish.
 13. **Heartbeat.** If nothing went wrong with sending (`not notify_failed`), `heartbeat.ping()` tells the external monitor this run finished cleanly. Off unless `HEARTBEAT_URL` is set; a failed ping prints only the error class and never fails the run (see *The dead-man's switch* below).
 14. If `notify_failed`, `sys.exit(1)` (after steps 12 and 13), so the GitHub Actions run shows red and the monitor hears nothing.
@@ -36,22 +37,22 @@ Runs one full cycle: gather what changed on every tracked site → decide who mu
 Loops the sites one at a time and returns one result object each. Each site runs inside `try/except Exception`: an unexpected error prints the site id, URL and traceback (to the log only), and that site becomes a `failed` result carrying **only the error class name** (never a message), so the other sites still run. `KeyboardInterrupt` is not swallowed.
 
 **`process_website(site_id, web_url, site_parse_rules)`** → result object
-`{"site_id", "web_url", "status", "error", "rows", "title_updates", "skipped"}`. Steps:
+`{"site_id", "web_url", "status", "error", "rows", "title_updates", "skipped", "fallback_run", "held_chapters", "held_examples"}` (`held_examples`: up to three `{"title", "stored", "new"}` for the admin alert). Steps:
 1. No rules for the site, or a `mode` not in `SUPPORTED_MODES` → status `skipped`, **before any network call**.
-2. [[fetching]].`fetch_html` through `retry()` (3 attempts); nothing returned → `failed`, error `fetch failed`.
+2. [[fetching]].`fetch_html` through `retry()` (3 attempts); nothing returned → `failed`, error `fetch failed`. A site with `fetch_pages` (tappytoon) fetches each page of the run one after the other (`_fetch_pages`, the clock read once): a page that cannot be fetched or holds no data is printed and left out; the rest are merged. Some pages missing → the site is `degraded` (`N of M pages could not be read`) and only what was really read is compared; no page downloaded → `failed` (`fetch failed`); pages downloaded but none with data → `failed` (`page data not found ...`).
 3. [[parsing]].`parse_page` → items, titles, diagnostics; [[parsing]].`classify_site` turns the diagnostics into `ok` / `degraded` / `failed`. No items on the page → `failed` (a "latest updates" page always has some), and the database is not even asked.
 4. [[database]].`fetch_novels` through `retry()`; a site with no tracked novels (`[]`) is still a healthy scrape. A failed read (`None`) is not the same thing: the site is marked `degraded` with `could not read the tracked novels` and nothing is compared this run.
-5. Compile (below) → rows; `find_title_updates` → title updates; print the untracked links (at most 25 per site, then a count).
+5. Compile (below) → rows; `find_title_updates` → title updates; print the untracked links (at most 25 per site, then a count). Rows the chapter-jump guard held back make the site `degraded` (`N chapter jump(s) held back`, counted in `held_chapters`). A site with an age field logs how far back its list reaches.
 
 Status meanings: `ok`; `degraded` (the page parsed but titles or lock detection are missing, some chapter numbers were out of range and dropped, or the tracked novels could not be read: alerts still work for everything else, the health row says why); `failed`; `skipped` (never recorded in site health).
 
-**`compilation_fnct(items, fetched_novels, rules)`** (mode `html`) and **`compilation_fnct_li_block(...)`** (mode `html_li_block`, mgeko)
+**`compilation_fnct(items, fetched_novels, rules, held=None)`** (modes `html` and `json_in_html`) and **`compilation_fnct_li_block(...)`** (mode `html_li_block`: mgeko, manhuaplus.top)
 Pure. Both consume the **items** `parse_page` produced, so link parsing no longer happens here. For every tracked slug they keep the item with the highest chapter (the first one seen wins a tie) and emit a row only if it is newer than the database's `latest_chap`. A row is
-`{"id", "novel_name", "latest_chap", "chapter_url", "display_title", "access_state", "unlock_at", "web_id"}`:
+`{"id", "novel_name", "latest_chap", "chapter_url", "link_tier", "display_title", "access_state", "unlock_at", "web_id"}`:
 - `access_state` is `locked` / `free`, or `unknown` when lock parsing failed; `unlock_at` is an ISO time or `None`;
-- `chapter_url` is the page's own link joined to `base_url` (so asura keeps its hash, which is part of the working URL); mgeko builds it from `chapter_url_template` and the raw chapter token (`26-3` stays `26-3` in the URL);
+- `chapter_url` is the page's own link joined to `base_url` (so asura keeps its hash, which is part of the working URL); a site with link tiers uses the link `parse_page` already resolved (`link_tier` says which tier it is; 1 for a site without tiers); mgeko builds it from `chapter_url_template` and the raw chapter token (`26-3` stays `26-3` in the URL);
 - `web_id` is not in the original spec's row shape; it is carried so a recipient's tier **on this site** can be looked up when the queue records are built.
-`fetched_novels` is not mutated. Returns `(rows, skipped)`, where `skipped` lists links to novels nobody tracks.
+Items marked `quiet` (a comic the site does not show as released yet) never take part. The chapter-jump guard (rule `max_chapter_jump`) drops a row whose number is too far above the stored one and describes it in the optional `held` list. `fetched_novels` is not mutated. Returns `(rows, skipped)`, where `skipped` lists links to novels nobody tracks.
 
 **`find_title_updates(titles, fetched_novels, skip_ids)`**
 Tracked novels whose scraped title differs from the stored one. A novel that already has a chapter row is left out: the batch update writes its title.
@@ -64,9 +65,10 @@ What the messenger calls after each send. It holds no logic: `ack_sent`, `releas
 **`dispatch_queue(delivery=None, rules=None)`**
 The claim → send loop described in step 10, including the early stop after a pass that released rows (it prints one counts-only line). If more rows were still due than one pass can claim, they wait for the next run. Returns the summed counts-only summary. Exceptions from the messenger propagate to `run()`; rows still `sending` are recovered by the next run's maintenance step.
 
-**`run_admin_tasks(rules, now)`** (step 11)
+**`run_admin_tasks(rules, now, events=None)`** (step 11)
 - No admin ids (`ADMIN_TELEGRAM_USER_IDS` empty) → one printed line, nothing else.
 - Alerts: for every site the database reports as failing 3+ runs and not yet reported, send [[admin]].`build_alert` to every admin. A site is marked reported only if **at least one admin received it**, so an undelivered alert is tried again next run.
+- Site events: when `events` is given, each one is built by [[admin]].`build_event_message` and sent to every admin by `send_site_events`, once and without retry; one that cannot be built or delivered never stops the others, and only its exception type is printed.
 - Digest: read the "last sent" marker; if [[admin]].`digest_due` says it is time, read the feedback numbers since the previous digest ([[feedback]].`fetch_digest`: `None` without configuration, an "unreachable" marker when the feedback database cannot answer, never an exception), build and send it, and store the marker **only after a successful delivery**. If the marker cannot be read the digest is skipped (a database blip must not cause a duplicate); alerts, which come first, are unaffected.
 
 **`retry(func, max_attempts, *args)`**
@@ -74,7 +76,7 @@ Generic wrapper: calls `func`, and on any exception sleeps 5 seconds and tries a
 
 **`print_send_summary(summary)`** prints counts only: `telegram: sent=… blocked=… bad_request=… failed=… retried=…`. Never chat ids, titles or message text: the repository is public, and so are its Actions logs.
 
-`SUPPORTED_MODES = ("html", "html_li_block")` lives at the top of `main.py`. Adding the `json` mode (MangaDex) later starts with adding it there, plus a parse and compile pair and a branch in `process_website`.
+`SUPPORTED_MODES = ("html", "html_li_block", "json_in_html")` lives at the top of `main.py`. Adding the `json` mode (MangaDex) later starts with adding it there, plus a parse and compile pair and a branch in `process_website`.
 
 ## Known gaps / deferred on purpose
 - **mangadex** is skipped each run (mode not supported yet).

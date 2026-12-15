@@ -91,6 +91,128 @@
     ],
     "title_selector": "h4.novel-title"
   },
+  "https://manhuaplus.top/": {
+    "mode": "html_li_block",
+    "display_name": "Manhuaplus",
+    "item_selector": ".center-side .item",
+    "identity_selector": "h3 a.jtip",
+    "identity_attr": "href",
+    "chapter_text_selector": "ul.comic-item li.chapter a",
+    "chapter_regex": "Chapter\\s+(\\d+(?:\\.\\d+)?)",
+    "chapter_url_from": "chapter_anchor",
+    "title_url_template": "/manga/{slug}",
+    "link_tier": 1,
+    "base_url": "https://manhuaplus.top",
+    "novel_link_patterns": [
+      "^/manga/(?P<slug>[^/]+)(?:/.*)?$"
+    ],
+    "title_selector": "h3 a.jtip"
+  },
+  "https://flamecomics.xyz/": {
+    "mode": "json_in_html",
+    "display_name": "Flame Comics",
+    "base_url": "https://flamecomics.xyz",
+    "novel_link_patterns": [
+      "^/series/(?P<slug>\\d+)(?:/.*)?$"
+    ],
+    "link_tier": 1,
+    "title_url_template": "/series/{slug}",
+    "json_source": {
+      "script_selector": "script#__NEXT_DATA__",
+      "list_path": [
+        "props",
+        "pageProps",
+        "latestEntries",
+        "blocks",
+        {
+          "where": {
+            "title": "Latest"
+          }
+        },
+        "series"
+      ],
+      "slug_field": "series_id",
+      "title_field": "title",
+      "chapter_list_field": "chapters",
+      "chapter_field": "chapter",
+      "chapter_token_field": "token",
+      "chapter_url_template": "/series/{slug}/{token}"
+    }
+  },
+  "https://comix.li/": {
+    "mode": "json_in_html",
+    "display_name": "Comix",
+    "base_url": "https://comix.li",
+    "novel_link_patterns": [
+      "^/title/(?P<slug>[^/-]+)(?:-[^/]*)?(?:/.*)?$"
+    ],
+    "link_tier": 2,
+    "max_chapter_jump": 100,
+    "message_profile": "recent_list",
+    "json_source": {
+      "script_selector": "script#initial-data",
+      "list_path": [
+        "queries",
+        {
+          "key_where": {
+            "startswith": "[\"manga\",\"list\",",
+            "contains": [
+              "\"scope\":\"hot\"",
+              "\"chapter_updated_at\":\"desc\"",
+              "\"page\":1"
+            ]
+          }
+        },
+        "items"
+      ],
+      "slug_field": "hid",
+      "title_field": "title",
+      "chapter_field": "latestChapter",
+      "title_url_field": "url",
+      "age_text_field": "chapterUpdatedAtFormatted"
+    }
+  },
+  "https://www.tappytoon.com/": {
+    "mode": "json_in_html",
+    "display_name": "Tappytoon",
+    "base_url": "https://www.tappytoon.com",
+    "novel_link_patterns": [
+      "^/en/book/(?P<slug>[^/]+)(?:/.*)?$"
+    ],
+    "link_tier": 2,
+    "title_url_template": "/en/book/{slug}",
+    "show_chapter_number": false,
+    "message_profile": "release_only",
+    "fetch_pages": {
+      "by_weekday": {
+        "mon": "https://www.tappytoon.com/en/comics/daily/mon",
+        "tue": "https://www.tappytoon.com/en/comics/daily/tue",
+        "wed": "https://www.tappytoon.com/en/comics/daily/wed",
+        "thu": "https://www.tappytoon.com/en/comics/daily/thu",
+        "fri": "https://www.tappytoon.com/en/comics/daily/fri",
+        "sat": "https://www.tappytoon.com/en/comics/daily/sat",
+        "sun": "https://www.tappytoon.com/en/comics/daily/sun"
+      },
+      "days_back": 2
+    },
+    "json_source": {
+      "script_selector": "script#__NEXT_DATA__",
+      "list_path": [
+        "props",
+        "initialState",
+        "entities",
+        "comics",
+        {
+          "values": true
+        }
+      ],
+      "slug_field": "slug",
+      "title_field": "title",
+      "chapter_field": "totalChaptersCount",
+      "released_flag_field": "isFlagUp",
+      "released_time_field": "newestChapterAccessibleAt"
+    }
+  },
   "https://api.mangadex.org/chapter?includes[]=manga&order[publishAt]=desc&limit=32&offset=0": {
     "mode": "json",
     "language_filter": "en"

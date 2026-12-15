@@ -61,7 +61,8 @@ def resolve_due_at(access_state, unlock_at, alert_timing, tier, now):
 def build_queue_records(rows, recipients, tiers, now):
     """One queue record per (updated chapter, recipient).
 
-    rows        compile output (spec 7.2) plus "web_id": id, latest_chap, chapter_url, access_state, unlock_at
+    rows        compile output (spec 7.2) plus "web_id": id, latest_chap, chapter_url, link_tier (1 when absent),
+                access_state, unlock_at
     recipients  [{"novel_id", "user_id", "alert_timing", "telegram_user_id"}]
     tiers       {(user_id, web_id): "standard" | "member"}; a missing key means standard
     Every record has exactly the same keys (a PostgREST batch insert requires that). Records are
@@ -90,6 +91,7 @@ def build_queue_records(rows, recipients, tiers, now):
                 "novel_id": row["id"],
                 "chapter": float(row["latest_chap"]),
                 "chapter_url": row["chapter_url"],
+                "link_tier": row.get("link_tier") or 1,
                 "access_state": access_state,
                 # an unlock time only means something for a locked chapter (free rows can carry an old one)
                 "unlock_at": unlock.isoformat() if unlock and access_state == "locked" else None,

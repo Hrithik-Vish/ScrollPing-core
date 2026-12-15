@@ -492,7 +492,8 @@ def test_queue_stats(db):
 
 def test_record_site_result_parameters_and_result(db):
     client = db([{"o_consecutive_failures": 3, "o_failure_alerted": False}])
-    assert database.record_site_result("w1", "failed", "Timeout\nafter 3 tries") == {"consecutive_failures": 3, "failure_alerted": False}
+    assert database.record_site_result("w1", "failed", "Timeout\nafter 3 tries") == {
+        "consecutive_failures": 3, "failure_alerted": False, "fallback_runs": None}
     assert client.calls[0].name == "record_site_result"
     assert client.calls[0].params == {"p_web_id": "w1", "p_status": "failed", "p_error": "Timeout after 3 tries"}
 
@@ -551,6 +552,7 @@ def test_ack_site_alerts(db):
     assert database.ack_site_alerts([]) == 0 and len(client.calls) == 4
 
 
+@pytest.mark.live_admin_state          # uses the real fetch_site_health_rows
 def test_fetch_site_health_rows(db):
     rows = [{"web_id": "w1", "last_status": "ok", "consecutive_failures": 0, "websites": {"web_domain_name": "d"}}]
     client = db(rows, Boom("x"), Boom("x"))
@@ -606,3 +608,26 @@ def test_fetch_novels_returns_display_title_because_it_selects_everything(db):
     client = db(rows)
     assert database.fetch_novels("w1") == rows
     assert client.calls[0].first("select")[0] == ("*",)
+
+
+# ---------------------------------------------------------------- site_follower_chat_ids (migration 007)
+
+def test_site_follower_chat_ids_calls_the_function_and_returns_the_ids(db):
+    client = db([{"chat_id": 101}, {"chat_id": 102}])
+    assert database.site_follower_chat_ids("w1") == [101, 102]
+    assert (client.calls[0].kind, client.calls[0].name, client.calls[0].params) == ("rpc", "site_follower_chat_ids", {"p_web_id": "w1"})
+
+
+def test_site_follower_chat_ids_is_empty_when_nobody_follows_the_site(db):
+    db([])
+    assert database.site_follower_chat_ids("w1") == []
+
+
+def test_site_follower_chat_ids_ignores_rows_that_are_not_chat_ids(db):
+    db([{"chat_id": 7}, {"chat_id": None}, {"chat_id": "8"}, {"chat_id": True}, {"other": 9}, "junk", None])
+    assert database.site_follower_chat_ids("w1") == [7]
+
+
+def test_site_follower_chat_ids_is_none_when_it_cannot_be_read(db):
+    db(Boom("x"), Boom("x"), Boom("x"))
+    assert database.site_follower_chat_ids("w1") is None

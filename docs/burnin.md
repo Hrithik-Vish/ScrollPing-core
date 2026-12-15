@@ -2,7 +2,7 @@
 
 **Where this stands (Dec 2026):** the live burn-in has been running on real accounts and real sites since 21 Nov 2026, and the hardened release that followed the security audit is being tested live. The runbook below is still the procedure for taking a release live and watching it.
 
-How to take the finished V1 code live safely, what to look at in the first runs, and what to measure over the month. Everything in the repository is built and tested (1,623 tests, the SQL functions, the migrations). What is left can only be verified against the real services, in this order:
+How to take the finished V1 code live safely, what to look at in the first runs, and what to measure over the month. Everything in the repository is built and tested (2,531 tests, the SQL functions, the migrations). What is left can only be verified against the real services, in this order:
 
 1. a read-only **preview** of what the first run would do (nothing is written or sent)
 2. one **local run** with your real `.env`, then a second one that must find nothing
@@ -61,7 +61,7 @@ select u.username, q.chapter, q.access_state, q.unlock_at, q.due_at, q.status, q
 
 ### 1.1 Tests and environment
 ```
-python -m pytest -q                     # 1623 passed, 9 skipped (the 9 are the manual smoke tests)
+python -m pytest -q                     # 2531 passed, 10 skipped (the 10 are the manual smoke tests)
 ```
 Your `.env` needs `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY` (any non-empty value), `TELEGRAM_BOT_TOKEN` and `ADMIN_TELEGRAM_USER_IDS`. The GitHub repository secrets need the same (`ADMIN_TELEGRAM_USER_IDS` was added). Optional but worth doing once: the two manual smoke tests (`docs/pytest.md`).
 

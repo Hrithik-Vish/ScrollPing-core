@@ -60,7 +60,8 @@ def pipeline(monkeypatch):
         "record_site_returns": {"consecutive_failures": 0, "failure_alerted": False},
         # what the faked functions were called with
         "recorded": [], "synced": [], "subscribers_asked": [], "queue_records": [], "updated_rows": [],
-        "sent_batches": [], "flipped_with": [], "admin_calls": [], "admin_error": None,
+        "sent_batches": [], "flipped_with": [], "admin_calls": [], "admin_error": None, "admin_events": None, "outage_calls": [],
+        "health_rows": [],
     }
     events = state["events"]
 
@@ -80,9 +81,10 @@ def pipeline(monkeypatch):
         events.append("finding_updated_novels")
         return state["results"]
 
-    def record_site_result(web_id, status, error=None):
+    def record_site_result(web_id, status, error=None, fallback=None):
         events.append("record_site_result")
         state["recorded"].append((web_id, status, error))
+        state.setdefault("recorded_fallback", []).append(fallback)
         return state["record_site_returns"]
 
     def sync_novel_titles(updates):
@@ -120,17 +122,23 @@ def pipeline(monkeypatch):
             raise effect
         return effect
 
-    def run_admin_tasks(rules, now):
+    def run_admin_tasks(rules, now, **kwargs):          # the site events arrive as events=...; `events` here is the call log
         events.append("run_admin_tasks")
         state["admin_calls"].append((rules, now))
+        state["admin_events"] = kwargs.get("events")
         if state["admin_error"]:
             raise state["admin_error"]
+
+    def run_outage_notices(results, recorded, rules, now):
+        events.append("run_outage_notices")
+        state["outage_calls"].append((results, recorded, rules, now))
 
     def update_scraper_logs(row_id):
         events.append("update_scraper_logs")
         state["flipped_with"].append(row_id)
 
     monkeypatch.setattr(main, "utcnow", lambda: NOW)
+    monkeypatch.setattr(main.database, "fetch_site_health_rows", lambda: state["health_rows"])   # read before recording
     monkeypatch.setattr(main.database, "insert_scraper_logs", insert_scraper_logs)
     monkeypatch.setattr(main.database, "maintain_queue", maintain_queue)
     monkeypatch.setattr(main.database, "fetch_websites", fetch_websites)
@@ -143,6 +151,7 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(main.database, "claim_due", claim_due)
     monkeypatch.setattr(main.telegramMessenger, "send_all", send_all)
     monkeypatch.setattr(main, "run_admin_tasks", run_admin_tasks)
+    monkeypatch.setattr(main, "run_outage_notices", run_outage_notices)
     monkeypatch.setattr(main.database, "update_scraper_logs", update_scraper_logs)
     return state
 
@@ -157,7 +166,7 @@ def test_run_follows_the_documented_step_order(pipeline):
     assert order == [
         "insert_scraper_logs", "maintain_queue", "finding_updated_novels", "record_site_result", "sync_novel_titles",
         "fetch_subscribers_with_preferences", "insert_queue_records", "update_novels_table",
-        "claim_due", "send_all", "claim_due", "run_admin_tasks", "update_scraper_logs",
+        "claim_due", "send_all", "claim_due", "run_admin_tasks", "run_outage_notices", "update_scraper_logs",
     ]
 
 
@@ -332,6 +341,16 @@ def test_site_health_is_recorded_for_every_scraped_site_but_not_for_skipped_ones
     assert pipeline["recorded"] == [("w-1", "ok", None), ("w-2", "degraded", "no titles found"), ("w-3", "failed", "fetch failed")]
 
 
+def test_the_link_fallback_flag_is_passed_on_to_the_health_record(pipeline):
+    flagged = site_result("w-1", "ok")
+    flagged["fallback_run"] = True
+    cleared = site_result("w-2", "ok")
+    cleared["fallback_run"] = False
+    pipeline["results"] = [flagged, cleared, site_result("w-3", "ok")]       # w-3 is a site without link tiers
+    main.run()
+    assert pipeline["recorded_fallback"] == [True, False, None]
+
+
 def test_a_failure_to_record_health_is_counted_and_never_stops_the_run(pipeline, capsys):
     pipeline["results"] = [site_result("w-1", "ok"), site_result("w-2", "failed", "x")]
     pipeline["record_site_returns"] = None
@@ -478,3 +497,113 @@ def test_a_quiet_run_still_checks_for_alerts_and_the_digest(pipeline):
     pipeline["claim_passes"] = []
     main.run()
     assert "run_admin_tasks" in pipeline["events"]
+
+
+# ---------------------------------------------------------------- the site events handed to the admin step (message pass M2)
+
+def health(web_id="w-hive", **fields):
+    row = {"web_id": web_id, "web_domain_name": f"https://{web_id}/", "last_status": "ok", "consecutive_failures": 0,
+           "failure_alerted": False, "failing_since": None, "last_error": None, "last_failed_at": None, "last_resolved_at": None}
+    row.update(fields)
+    return row
+
+
+def test_the_health_rows_are_read_before_this_run_is_recorded(pipeline, monkeypatch):
+    order = []
+    original = main.database.record_site_result
+    monkeypatch.setattr(main.database, "fetch_site_health_rows", lambda: order.append("read") or [])
+    monkeypatch.setattr(main.database, "record_site_result", lambda *a, **k: order.append("record") or original(*a, **k))
+    pipeline["results"] = [site_result()]
+    main.run()
+    assert order[:2] == ["read", "record"]
+
+
+def test_a_reported_failure_that_is_over_reaches_the_admin_step_as_a_recovery(pipeline):
+    pipeline["health_rows"] = [health(last_status="failed", consecutive_failures=5, failure_alerted=True,
+                                      failing_since="2026-11-10T14:05:00+00:00")]
+    pipeline["results"] = [site_result("w-hive", "ok")]
+    main.run()
+    assert [(e["kind"], e["web_id"], e["failing_since"]) for e in pipeline["admin_events"]] == [
+        ("recovered", "w-hive", "2026-11-10T14:05:00+00:00")]
+
+
+def test_a_failure_that_was_never_reported_has_no_all_clear(pipeline):
+    pipeline["health_rows"] = [health(last_status="failed", consecutive_failures=2, failure_alerted=False)]
+    pipeline["results"] = [site_result("w-hive", "ok")]
+    main.run()
+    assert pipeline["admin_events"] == []
+
+
+@pytest.mark.parametrize("streak, expected", [(1, 0), (2, 0), (3, 1), (4, 0), (9, 0)])
+def test_a_sustained_fallback_is_reported_once_when_the_streak_reaches_three(pipeline, streak, expected):
+    result = site_result("w-hive", "degraded", "link fallback sustained")
+    result["fallback_run"] = True
+    pipeline["results"] = [result]
+    pipeline["record_site_returns"] = {"consecutive_failures": 0, "failure_alerted": False, "fallback_runs": streak}
+    main.run()
+    assert [e["kind"] for e in pipeline["admin_events"]] == ["fallback"] * expected
+
+
+def held_result(count=2):
+    result = site_result("w-hive", "degraded", f"{count} chapter jump(s) held back")
+    result["held_chapters"] = count
+    result["held_examples"] = [{"title": "Lookism", "stored": 631.0, "new": 1120.0}]
+    return result
+
+
+def test_held_jumps_are_reported_on_the_first_run_of_an_episode_only(pipeline):
+    pipeline["results"] = [held_result()]
+    pipeline["health_rows"] = [health(last_status="ok")]
+    main.run()
+    assert [(e["kind"], e["count"]) for e in pipeline["admin_events"]] == [("held", 2)]
+
+    pipeline["health_rows"] = [health(last_status="degraded", last_error="2 chapter jump(s) held back")]
+    main.run()
+    assert pipeline["admin_events"] == []                       # the episode goes on: the digest keeps showing it
+
+
+def test_held_jumps_are_not_reported_when_the_health_rows_could_not_be_read(pipeline):
+    pipeline["results"] = [held_result()]
+    pipeline["health_rows"] = []                                # fetch_site_health_rows returns [] on any error
+    main.run()
+    assert pipeline["admin_events"] == []
+
+
+def test_a_problem_working_out_the_events_never_stops_the_run(pipeline, monkeypatch, capsys):
+    def broken(*args, **kwargs):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(main.admin, "site_events", broken)
+    pipeline["results"] = [site_result()]
+    main.run()
+    out = capsys.readouterr().out
+    assert "site events could not be worked out" in out and "secret detail" not in out
+    assert pipeline["admin_events"] == [] and pipeline["flipped_with"] == [42]
+
+
+def test_a_site_whose_health_was_not_recorded_produces_no_events(pipeline):
+    pipeline["health_rows"] = [health(last_status="failed", failure_alerted=True)]
+    pipeline["results"] = [site_result("w-hive", "ok")]
+    pipeline["record_site_returns"] = None
+    main.run()
+    assert pipeline["admin_events"] == []
+
+
+# ---------------------------------------------------------------- the outage-notice step (message pass M3)
+
+def test_the_outage_notice_step_gets_the_results_and_the_recorded_answers_after_the_admin_step(pipeline):
+    pipeline["results"] = [site_result("w-hive", "failed", "fetch failed")]
+    pipeline["record_site_returns"] = {"consecutive_failures": 6, "failure_alerted": True, "fallback_runs": 0}
+    main.run()
+    [(results, recorded, rules, now)] = pipeline["outage_calls"]
+    assert [r["site_id"] for r in results] == ["w-hive"] and recorded == {"w-hive": pipeline["record_site_returns"]}
+    assert rules is pipeline["admin_calls"][0][0] and now == NOW      # the same rules the admin step got
+    events = pipeline["events"]
+    assert events.index("run_admin_tasks") < events.index("run_outage_notices") < events.index("update_scraper_logs")
+
+
+def test_a_failing_admin_step_does_not_stop_the_outage_notices(pipeline):
+    pipeline["admin_error"] = RuntimeError("boom")
+    pipeline["results"] = [site_result()]
+    main.run()
+    assert len(pipeline["outage_calls"]) == 1

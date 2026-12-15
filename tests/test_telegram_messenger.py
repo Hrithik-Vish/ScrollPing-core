@@ -189,7 +189,7 @@ def test_build_message_single_row_matches_the_documented_layout():
                                     chapter_url="https://asurascans.com/comics/killer-pietro/chapter/156")], RULES, NOW)
     assert chunk["row_ids"] == ["q1"]
     assert chunk["text"] == (
-        "<b>\U0001F4DA New chapters</b>\n"
+        "<b>\U0001F514 New chapters</b>\n"
         "\n"
         "<b>Asura Scans</b>\n"
         '\u2022 <a href="https://asurascans.com/comics/killer-pietro/chapter/156">Killer Pietro</a> \u2014 Ch. 156'
@@ -344,10 +344,10 @@ def test_chunks_respect_the_limit_and_keep_tags_intact():
 
 
 def test_chunks_are_numbered_only_when_there_is_more_than_one():
-    assert tm.build_message(many_rows(2), RULES, NOW)[0]["text"].startswith("<b>\U0001F4DA New chapters</b>")
+    assert tm.build_message(many_rows(2), RULES, NOW)[0]["text"].startswith("<b>\U0001F514 New chapters</b>")
     chunks = tm.build_message(many_rows(120), RULES, NOW)
     for i, chunk in enumerate(chunks, start=1):
-        assert chunk["text"].startswith(f"<b>\U0001F4DA New chapters ({i}/{len(chunks)})</b>")
+        assert chunk["text"].startswith(f"<b>\U0001F514 New chapters ({i}/{len(chunks)})</b>")
 
 
 def test_every_row_is_in_exactly_one_chunk_in_display_order():
@@ -839,6 +839,26 @@ def test_send_admin_spaces_its_sends(env, monkeypatch, sleeps):
     use_bot(monkeypatch, FakeBot())
     tm.send_admin([1, 2, 3], ADMIN_TEXT)
     assert sleeps.count(tm.SEND_SPACING) == 2
+
+
+def test_send_text_is_what_send_admin_uses(env, monkeypatch):
+    bot = FakeBot()
+    use_bot(monkeypatch, bot)
+    assert tm.send_text([5, 6, 5], "<b>hello</b>") == {"delivered": 2, "failed": 0}
+    assert [c["chat_id"] for c in bot.calls] == [5, 6] and all(c["parse_mode"] == "HTML" for c in bot.calls)
+    calls = []
+    monkeypatch.setattr(tm, "send_text", lambda ids, text: calls.append((ids, text)) or {"delivered": 1, "failed": 0})
+    assert tm.send_admin([1], "x") == {"delivered": 1, "failed": 0} and calls == [([1], "x")]
+
+
+def test_send_text_needs_a_token_and_with_nobody_creates_no_bot(env, monkeypatch):
+    monkeypatch.setattr(tm, "Bot", lambda token: pytest.fail("no bot needed"))
+    assert tm.send_text([], "x") == {"delivered": 0, "failed": 0}
+    assert tm.send_text(None, "x") == {"delivered": 0, "failed": 0}
+    monkeypatch.setattr(tm, "load_dotenv", lambda: None)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    with pytest.raises(RuntimeError):
+        tm.send_text([1], "x")
 
 
 def test_an_admin_who_blocked_the_bot_does_not_stop_the_others(env, monkeypatch):

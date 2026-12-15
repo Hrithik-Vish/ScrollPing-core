@@ -25,9 +25,13 @@ HIVE = "https://hivetoons.org/"
 KUN = "https://www.kunmanga.online/"
 VORTEX = "https://vortexscans.org/"
 MGEKO = "https://www.mgeko.cc/jumbo/manga/"
+MANHUAPLUS = "https://manhuaplus.top/"
+FLAMECOMICS = "https://flamecomics.xyz/"
+COMIX = "https://comix.li/"
 
 FIXTURE_FILES = {ASURA: "asura_latest.html", HIVE: "hive_latest.html", KUN: "kun_latest.html",
-                 VORTEX: "vortex_latest.html", MGEKO: "mgeko_latest.html"}
+                 VORTEX: "vortex_latest.html", MGEKO: "mgeko_latest.html", MANHUAPLUS: "manhuaplus_top_latest.html",
+                 FLAMECOMICS: "flamecomics_latest.html", COMIX: "comix_latest.html"}
 
 
 def load(site_key):
@@ -329,7 +333,7 @@ def test_vortex_colon_slug_matches_between_chapter_link_and_percent_encoded_titl
     assert next(i for i in result["items"] if i["slug"] == slug)["title"] == result["titles"][slug]
 
 
-@pytest.mark.parametrize("site", [HIVE, VORTEX, ASURA, KUN, MGEKO])
+@pytest.mark.parametrize("site", [HIVE, VORTEX, ASURA, KUN, MGEKO, MANHUAPLUS, FLAMECOMICS, COMIX])
 def test_scraper_slugs_equal_the_slugs_the_bot_stores_for_a_pasted_link(site):
     """If these ever disagreed, a followed novel would silently never be matched."""
     rules = RULES[site]
@@ -536,7 +540,7 @@ def test_every_real_site_has_a_display_name_and_a_title_source():
         if site["mode"] == "json":
             continue
         assert site["display_name"].strip()
-        assert site.get("title_selector") or site.get("title_field")
+        assert site.get("title_selector") or site.get("title_field") or (site.get("json_source") or {}).get("title_field")
 
 
 def test_only_asura_is_timing_capable_and_hive_vortex_are_badge_only():

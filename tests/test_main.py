@@ -187,9 +187,10 @@ def test_compilation_empty_inputs(hive_rules, novels):
 
 def test_compilation_row_has_exactly_the_documented_keys(hive_rules, novels):
     rows, _ = main.compilation_fnct(items_from_links(["/series/tower-of-god/chapter-51"], hive_rules), novels, hive_rules)
-    assert set(rows[0]) == {"id", "novel_name", "latest_chap", "chapter_url", "display_title",
+    assert set(rows[0]) == {"id", "novel_name", "latest_chap", "chapter_url", "link_tier", "display_title",
                             "access_state", "unlock_at", "web_id"}
     assert rows[0]["id"] == 2 and rows[0]["web_id"] == "w1"
+    assert rows[0]["link_tier"] == 1                  # a site without link_tier always reports tier 1
 
 
 def test_compilation_accepts_string_latest_chap_from_db(hive_rules, novels):
@@ -354,7 +355,10 @@ def site(monkeypatch, no_sleep):
 def test_process_website_happy_path_returns_a_complete_result_object(site):
     result = main.process_website("w-hive", HIVE_URL, REAL_RULES)
 
-    assert set(result) == {"site_id", "web_url", "status", "error", "rows", "title_updates", "skipped"}
+    assert set(result) == {"site_id", "web_url", "status", "error", "rows", "title_updates", "skipped",
+                           "fallback_run", "held_chapters", "held_examples"}
+    assert result["fallback_run"] is None and result["held_chapters"] == 0     # hive does not use link tiers
+    assert result["held_examples"] == []
     assert (result["site_id"], result["web_url"], result["status"], result["error"]) == ("w-hive", HIVE_URL, "ok", None)
     assert len(result["rows"]) == 7
     by_name = {r["novel_name"]: r for r in result["rows"]}

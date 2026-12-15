@@ -100,7 +100,7 @@ ISOLATION_GIVE_UP_AFTER = 12     # consecutive failed calls while isolating befo
 MAX_ERROR_TEXT = 500
 ALERT_FAILURE_THRESHOLD = 3      # consecutive failed runs before the admin is alerted
 SITE_STATUSES = ("ok", "degraded", "failed")
-QUEUE_RECORD_KEYS = ("user_id", "novel_id", "chapter", "chapter_url", "access_state", "unlock_at", "due_at", "status")
+QUEUE_RECORD_KEYS = ("user_id", "novel_id", "chapter", "chapter_url", "link_tier", "access_state", "unlock_at", "due_at", "status")
 
 
 def _chunks(items, size):
@@ -317,6 +317,7 @@ def _normalise_record(record):
         "novel_id": record["novel_id"],
         "chapter": record["chapter"],
         "chapter_url": record["chapter_url"],
+        "link_tier": record.get("link_tier") or 1,       # 1 = chapter link (also every row from a site without tiers)
         "access_state": record.get("access_state") or "free",
         "unlock_at": _iso(record.get("unlock_at")),
         "due_at": _iso(record.get("due_at")) or datetime.now(timezone.utc).isoformat(),
@@ -479,17 +480,25 @@ def queue_stats():
 
 # ---- site health and admin state -------------------------------------------------------------
 
-def record_site_result(web_id, status, error=None):
-    """Record one full scrape's outcome. Returns {"consecutive_failures", "failure_alerted"} or None."""
+def record_site_result(web_id, status, error=None, fallback=None):
+    """Record one full scrape's outcome. Returns {"consecutive_failures", "failure_alerted", "fallback_runs"} or None.
+    `fallback` is the run's link-tier flag (True: the whole listing fell below the site's starting tier, False: it
+    did not, None: not applicable). It is sent only when it is not None, so a site without link tiers keeps making
+    the exact three-argument call it always made, which works before and after migration 006. The database counts
+    the streak and turns a sustained one into 'degraded'."""
     if status not in SITE_STATUSES:
         raise ValueError(f"invalid site status: {status!r}")
     params = {"p_web_id": web_id, "p_status": status, "p_error": _short_error(error)}
+    if fallback is not None:
+        params["p_fallback"] = bool(fallback)
     try:
         response = _retry("recording site result", lambda: supabase.rpc("record_site_result", params).execute(), attempts=2)
         rows = _rows(response)
         if not rows:
             return None
-        return {"consecutive_failures": rows[0].get("o_consecutive_failures"), "failure_alerted": rows[0].get("o_failure_alerted")}
+        return {"consecutive_failures": rows[0].get("o_consecutive_failures"),
+                "failure_alerted": rows[0].get("o_failure_alerted"),
+                "fallback_runs": rows[0].get("o_fallback_runs")}
     except Exception:
         return None
 
@@ -553,6 +562,22 @@ def fetch_site_health_rows():
         return [_site_row(r) for r in _rows(response)]
     except Exception:
         return []
+
+
+def site_follower_chat_ids(web_id):
+    """Telegram chat ids of the active users who are reading at least one novel of this site (migration 007), as a list
+    (empty when nobody follows it), or None when it could not be read (database error, or 007 not applied yet)."""
+    try:
+        response = _retry("reading a site's followers",
+                          lambda: supabase.rpc("site_follower_chat_ids", {"p_web_id": web_id}).execute(), attempts=3)
+        ids = []
+        for row in _rows(response):
+            chat = row.get("chat_id") if isinstance(row, dict) else None
+            if isinstance(chat, int) and not isinstance(chat, bool):
+                ids.append(chat)
+        return ids
+    except Exception:
+        return None
 
 
 def get_app_state(key):

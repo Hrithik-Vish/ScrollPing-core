@@ -1,6 +1,6 @@
 # bot.py — Telegram command handler
 
-**Status:** built and live (Dec 2026): `/start`, `/add`, `/list`, `/remove`, `/status`, `/stop`, `/feedback`, `/help`, `/cancel`, duplicate adds, pausing, deleting and re-creating an account. The V1 burn-in added the two-level `/list`, per-novel alert timing, `/settings`, the early-access account question after `/add`, HTML-mode output, and titles instead of slugs. The security work added registration control and the hidden `/admin` command (see [Registration control and /admin](#registration-control-and-admin-sa-003-sa-004)), database-enforced follow limits, a global rate limit and quieter logs. Covered by [[pytest]] (`tests/test_bot.py`, 241 tests; `tests/test_bot_database.py`, 83; `tests/test_health.py`, 10). Deployment to Render is set up, see [[deployment]].
+**Status:** built and live (Dec 2026): `/start`, `/add`, `/list`, `/remove`, `/status`, `/stop`, `/feedback`, `/help`, `/cancel`, duplicate adds, pausing, deleting and re-creating an account. The V1 burn-in added the two-level `/list`, per-novel alert timing, `/settings`, the early-access account question after `/add`, HTML-mode output, and titles instead of slugs. The security work added registration control and the hidden `/admin` command (see [Registration control and /admin](#registration-control-and-admin-sa-003-sa-004)), database-enforced follow limits, a global rate limit and quieter logs. Covered by [[pytest]] (`tests/test_bot.py`, 253 tests; `tests/test_site_wording.py`, 47; `tests/test_bot_database.py`, 83; `tests/test_health.py`, 10). Deployment to Render is set up, see [[deployment]].
 
 ## Purpose
 The people-facing half of ScrollPing. [[main]] runs on a schedule and only *sends* alerts ([[telegramMessenger]]); `bot.py` is a separate, always-running process that *receives* commands so people can sign up and manage the novels they follow without anyone touching the database by hand.
@@ -18,7 +18,7 @@ Run it with `python -m src.bot` (needs `TELEGRAM_BOT_TOKEN` and the three `SUPAB
 | `/status` | A flat list; tap one, pick `reading`, `completed`, `left` or `on hiatus`. Only `reading` sends notifications, and the picker says so. |
 | `/stop` | Menu: **Pause notifications**, **Delete my account and data** (asks a second time), or Cancel. |
 | `/feedback` | Buttons **Bug**, **Idea**, **Request a website**, **Other** and **Cancel**; after a category the bot waits for one text message (up to 1000 characters, text only, 10 minutes) and stores it in a separate database. At most 3 a day, counted from 00:00 UTC. Full details in [[feedback]]. |
-| `/help` | Command list and supported sites. |
+| `/help` | Command list and supported sites (a site worded differently has a short note after its name). |
 | `/cancel` | Abandons a half-finished `/add` or `/feedback`. |
 
 Anything else gets a short hint: plain text without `/add` ("send /add first"), non-text messages ("I only understand text"), unknown commands.
@@ -83,6 +83,22 @@ All buttons go through one router, `on_callback`. Telegram allows 64 bytes of ca
 - Per-user state for a pending `/add` lives in memory, so a restart forgets who was mid-flow (they just send `/add` again).
 - Incoming-message throttling state is in memory too, which is fine for a single process.
 - Alert timing is only offered for sites that publish unlock times (asurascans today). Hive and vortex alert everyone immediately with an "early access" badge.
+
+## Sites worded differently (message pass, phase M1)
+A site's rule can carry `message_profile` and `show_chapter_number: false`; the words live in `MESSAGES` under `<key>_<profile>`, so the rules hold only flags (`profile_text(site, key, name)` finds them; the profiles are `recent_list` and `release_only`, and `parsing.MESSAGE_PROFILES` is checked against `bot.MESSAGE_PROFILES` by a test).
+
+| | Comix (`recent_list`) | Tappytoon (`release_only`, no numbers) | any other site |
+|---|---|---|---|
+| unseen label | `not in the latest updates yet` | `waiting for its next release` | `not seen on the site's updates yet` |
+| seen novel on `/list` | `Ch. N` | `tracking` | `Ch. N` |
+| `/list` page | footer: the site lists only its newest updates | header note: no chapter numbers; footer for waiting comics | the old footer |
+| novel page line 4 | `Ch. N`, or the label plus a note | `Tracking new chapters`, or `waiting for its next release` plus a note | `Ch. N`, or the old label and note |
+| `/add` confirmation | a note on the short window | a note on the missing number | nothing |
+
+- Every novel page ends with `Alerts open: the chapter page / the title page / the site's home page`, from the site's usual `link_tier`.
+- `/add` adds the site's note, then `Alerts open the title page.` (or the home-page sentence) when the usual kind is not the chapter page; the tier question for an early-access site still comes last, and `without_question` still strips it.
+- `chapter_label(latest, site)` and `chapter_text(latest, site)` take the site's own rules dict; `site_view(group, rules)` and `novel_view(row, rules)` pass it. Without rules everything is worded as before. Site names inside the profile texts are escaped exactly once.
+- `sites_text(rules)` (used by `/help` and `/add`) appends ` — note` for a site with a profile.
 
 ## Related notes
 [[feedback]] · [[novel_links]] · [[ratelimiter]] · [[database]] · [[scheduling]] · [[telegramMessenger]] · [[main]] · [[schema]] · [[deployment]] · [[pytest]]

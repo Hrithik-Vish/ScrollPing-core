@@ -23,6 +23,11 @@ DIGEST_MINUTE = 35
 DIGEST_STATE_KEY = "last_digest_sent_at"
 RECENT_ISSUE_WINDOW = timedelta(hours=24)
 MAX_ERROR_SHOWN = 300           # characters of an error text shown to the admin
+FALLBACK_ALERT_AT = 3           # runs in a row below the site's usual link kind before the admin is told (the same N as
+                                # v_limit in migration 006; the database counts, this only recognises the moment)
+MAX_HELD_SHOWN = 3              # held chapter jumps listed in the alert (the rest are only counted)
+MAX_TITLE_SHOWN = 60
+HELD_MARK = "chapter jump(s) held back"     # what a held jump writes into the site's health text (see main.process_website)
 
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -103,6 +108,168 @@ def build_alert(site, rules=None):
     )
 
 
+# ---------------------------------------------------------------- degraded reasons in plain words
+
+def _plural(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+# (pattern of one stored reason, its short label, whether the stored text still follows the label)
+_REASONS = (
+    (re.compile(r"^link fallback sustained$"), lambda m: "Links degraded", True),
+    (re.compile(r"^(\d+) chapter jump\(s\) held back$"), lambda m: _plural(int(m.group(1)), "chapter jump") + " held", False),
+    (re.compile(r"^\d+ of \d+ pages could not be read$"), lambda m: "Pages partly unreadable", True),
+    (re.compile(r"^no titles found$"), lambda m: "No titles found", False),
+    (re.compile(r"^lock detection missing$"), lambda m: "Lock detection missing", False),
+    (re.compile(r"^\d+ chapter number\(s\) out of range$"), lambda m: "Odd chapter numbers", True),
+    (re.compile(r"^\d+ chapter link\(s\) pointing off-site$"), lambda m: "Off-site links", True),
+    (re.compile(r"^could not read the tracked novels$"), lambda m: "Tracked novels unreadable", False),
+)
+
+
+def _split_reasons(text):
+    """The reasons of one health text ('a; b'), split on '; ' but never inside parentheses."""
+    parts, depth, current = [], 0, ""
+    chunks = text.split("; ")
+    for chunk in chunks:
+        current = f"{current}; {chunk}" if current else chunk
+        depth += chunk.count("(") - chunk.count(")")
+        if depth <= 0:
+            parts.append(current)
+            current, depth = "", 0
+    if current:
+        parts.append(current)
+    return parts
+
+
+def friendly_reason(error):
+    """A degraded site's stored reason in plain words: 'Links degraded \u00B7 link fallback sustained'. A reason it does not
+    know is shown as stored; a text with no known reason at all reads 'Degraded \u00B7 <text>'."""
+    text = " ".join(str(error or "").split())
+    if not text:
+        return "Degraded \u00B7 unknown"
+    shown, known = [], False
+    for part in _split_reasons(text):
+        for pattern, label, show_stored in _REASONS:
+            match = pattern.match(part)
+            if match:
+                shown.append(label(match) + (f" \u00B7 {part}" if show_stored else ""))
+                known = True
+                break
+        else:
+            shown.append(part)
+    return short_error("; ".join(shown)) if known else f"Degraded \u00B7 {short_error(text)}"
+
+
+# ---------------------------------------------------------------- immediate alerts for a sustained fallback, a held jump
+# and the all-clear after a failure alert
+
+_FALLBACK_TARGET = {1: "the title page", 2: "the site's home page"}      # where alerts go once the usual kind is lost
+
+
+def _usual_tier(rules, domain):
+    tier = ((rules or {}).get(domain) or {}).get("link_tier")
+    return tier if type(tier) is int and tier in (1, 2, 3) else 1
+
+
+def build_fallback_alert(event, rules=None):
+    """A site whose links have been below its usual kind for FALLBACK_ALERT_AT runs in a row (sent once, at that run)."""
+    domain = event.get("web_domain_name")
+    name = site_label(domain, rules)
+    target = _FALLBACK_TARGET.get(_usual_tier(rules, domain), "a simpler link")
+    return (
+        "\U0001F7E1 <b>ScrollPing alert</b>\n"
+        f"<b>{esc(name)}</b>: no direct chapter links for {esc(event.get('runs', FALLBACK_ALERT_AT))} runs in a row.\n"
+        f"Alerts now open {target} instead. The site's markup has probably changed."
+    )
+
+
+def _chapter(value):
+    try:
+        return f"{float(value):g}"
+    except (TypeError, ValueError):
+        return "?"
+
+
+def build_held_alert(event, rules=None):
+    """The first run of an episode in which the chapter-jump guard held jumps back (the episode ends with a run that holds none)."""
+    name = site_label(event.get("web_domain_name"), rules)
+    count = event.get("count") if isinstance(event.get("count"), int) else 0
+    limit = event.get("limit")
+    head = f"<b>{esc(name)}</b>: {_plural(count, 'chapter jump')} held back"
+    if isinstance(limit, int) and not isinstance(limit, bool):
+        head += f" (limit {limit})"
+    lines = ["\U0001F7E1 <b>ScrollPing alert</b>", head + "."]
+    examples = [e for e in (event.get("examples") or []) if isinstance(e, dict)][:MAX_HELD_SHOWN]
+    for example in examples:
+        title = " ".join(str(example.get("title") or "?").split())
+        if len(title) > MAX_TITLE_SHOWN:
+            title = title[:MAX_TITLE_SHOWN - 1] + "\u2026"
+        lines.append(f"\u2022 {esc(title)} {_chapter(example.get('stored'))} \u2192 {_chapter(example.get('new'))}")
+    if count > len(examples) and examples:
+        lines.append(f"\u2022 and {count - len(examples)} more")
+    lines.append("Nothing was stored or sent for it." if count == 1 else "Nothing was stored or sent for them.")
+    return "\n".join(lines)
+
+
+def build_recovery_notice(event, now, rules=None):
+    """A site that failed long enough to be reported is working again."""
+    name = site_label(event.get("web_domain_name"), rules)
+    if event.get("failing_since"):
+        return (f"\u2705 <b>{esc(name)}</b> is back\n"
+                f"Failed since {esc(format_ist(event['failing_since'], now))} IST, working again from {esc(format_ist(now, now))} IST.")
+    return f"\u2705 <b>{esc(name)}</b> is back\nIt is working again."
+
+
+def _was_holding(previous):
+    """True when the stored health row says the previous run was already degraded by held jumps."""
+    return bool(previous) and previous.get("last_status") == "degraded" and HELD_MARK in str(previous.get("last_error") or "")
+
+
+def site_events(results, recorded, previous, rules=None, known=True):
+    """What this run produced that the admin should hear about at once, as a list of dicts (kind: fallback, held,
+    recovered). Pure: results are main's site results, recorded maps site id -> record_site_result()'s answer (a site whose
+    health could not be written is left out), previous maps site id -> its health row as it was BEFORE this run was
+    recorded, and known says that row set could be read at all (when it could not, only the fallback event, which needs no
+    history, is produced).
+      fallback   the streak reached FALLBACK_ALERT_AT exactly this run, so it fires once per episode
+      held       this run held jumps and the previous run did not (an episode that goes on is not repeated every hour)
+      recovered  the site was failed and already reported, and this run is not failed"""
+    events = []
+    for result in results or []:
+        status = result.get("status")
+        if status in (None, "skipped"):
+            continue
+        web_id, domain = result.get("site_id"), result.get("web_url")
+        answer = (recorded or {}).get(web_id)
+        if not isinstance(answer, dict):
+            continue
+        before = (previous or {}).get(web_id)
+        if result.get("fallback_run") is True and status != "failed" and answer.get("fallback_runs") == FALLBACK_ALERT_AT:
+            events.append({"kind": "fallback", "web_id": web_id, "web_domain_name": domain, "runs": FALLBACK_ALERT_AT})
+        if known and result.get("held_chapters") and not _was_holding(before):
+            limit = ((rules or {}).get(domain) or {}).get("max_chapter_jump")
+            events.append({"kind": "held", "web_id": web_id, "web_domain_name": domain, "count": result["held_chapters"],
+                           "examples": list(result.get("held_examples") or []), "limit": limit})
+        if known and status != "failed" and before and before.get("last_status") == "failed" \
+                and before.get("failure_alerted") is True:
+            events.append({"kind": "recovered", "web_id": web_id, "web_domain_name": domain,
+                           "failing_since": before.get("failing_since")})
+    return events
+
+
+def build_event_message(event, now, rules=None):
+    """The text of one event from site_events (None for a kind this does not know)."""
+    kind = event.get("kind")
+    if kind == "fallback":
+        return build_fallback_alert(event, rules)
+    if kind == "held":
+        return build_held_alert(event, rules)
+    if kind == "recovered":
+        return build_recovery_notice(event, now, rules)
+    return None
+
+
 # ---------------------------------------------------------------- the daily digest (12.5)
 
 def _site_line(row, now):
@@ -119,9 +286,11 @@ def _site_line(row, now):
             text += f", resolved {esc(format_ist(row['last_resolved_at'], now))}"
         return "resolved", text
     if status == "degraded":
-        return "degraded", f"\U0001F7E1 Degraded \u00B7 {error}"
+        return "degraded", f"\U0001F7E1 {esc(friendly_reason(row.get('last_error')))}"
     return "healthy", "\u2705 Healthy"
 
+
+ATTENTION_ORDER = {"failed": 0, "degraded": 1, "resolved": 2}      # the digest's "needs attention" block
 
 # How many novel rows one site may hold before the digest warns (SA-001). The never-seen follows are already bounded by
 # max_users x the per-user never-seen limit, so this is a tripwire for something unexpected, not the only guard.
@@ -239,8 +408,16 @@ def build_digest(site_rows, queue_stats, now, rules=None, user_counts=None, nove
         count = len(classified)
         lines.append(f"\u2705 All {count} sites healthy" if count != 1 else "\u2705 1 site healthy")
     else:
-        for row, _, text in classified:
+        # a site that needs a look first (failing, then degraded, then recently resolved), each by name; the healthy
+        # ones are only counted
+        attention = [item for item in classified if item[1] != "healthy"]
+        attention.sort(key=lambda item: (ATTENTION_ORDER[item[1]], site_label(item[0].get("web_domain_name"), rules).casefold()))
+        lines.append(f"\u26A0\uFE0F <b>Needs attention ({len(attention)})</b>")
+        for row, _, text in attention:
             lines.append(f"\u2022 <b>{esc(site_label(row.get('web_domain_name'), rules))}</b> \u2014 {text}")
+        healthy = len(classified) - len(attention)
+        if healthy:
+            lines.append(f"\u2705 {healthy} other site{'s' if healthy != 1 else ''} healthy")
 
     lines.append("")
     if queue_stats:

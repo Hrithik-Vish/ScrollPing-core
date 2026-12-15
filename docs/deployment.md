@@ -120,3 +120,16 @@ The order of a release and how to roll it back is in [[release-process]].
   4. Delete the repository-level secrets and any stray empty environment. A run started on a branch other than `main` can no longer read any secret.
 - **The leftover capture workflow** (`runner_capture_test.yml`, SA-012) is a one-off experiment: delete it and `scripts/runner_capture_check.py` with `git rm`. Until then it is locked down like the others (read-only token, pinned, no secrets, no artifact upload).
 - **Dead-man's switch.** See *The dead-man's switch* in [[main]]: create a monitor, expect one ping per hour, grace 2 to 3 hours, and store its URL as the `HEARTBEAT_URL` secret. cron-job.org failure emails cover a rejected dispatch; the monitor covers everything else.
+
+## Rolling out the outage notice (migration 007)
+1. **Rehearse.** On the throwaway project run `docs/migrations/007_site_followers.sql`, then the three blocks of `007_site_followers_tests.sql` (every row `ok = true`), then `grant_test.sql` (empty result). The tests only read.
+2. **007 before the code.** Run it in the SQL editor of the real project. Old code never calls it.
+3. **Deploy the code.** A site that is already down for six or more runs when the first run starts is announced to its followers on that run (see [[outages]]); mark it in the `outage_notices` row by hand beforehand if you do not want that.
+4. **Rolling back:** the code can stay (without 007 it prints one line and sends no notice), or run `007_site_followers_rollback.sql`.
+
+## Rolling out the new sites and link tiers (migration 006)
+Everything of the site expansion ships together (four new sites, link tiers, the fallback streak, the chapter-jump guard). Order matters; what each piece does is in [[site_expansion]].
+1. **Rehearse.** On the throwaway project run `docs/migrations/006_site_expansion.sql`, then the blocks of `006_site_expansion_tests.sql` one at a time (every row `ok = true`), then `grant_test.sql` (empty result). Block 4 of the test script claims every due notification, so never run it on the real project.
+2. **006 before the code.** Run `006_site_expansion.sql` in the SQL editor of the real project, between scraper runs (they start at minutes 5 and 35). The live code keeps working.
+3. **Deploy the code** (the scraper and, since `novel_links` changed, the bot). The first run after it fetches the new sites; their novels appear as users add links to them. Watch the first runs' logs for the new sites' lines (`this listing reaches back ...` for comix, the pages tappytoon fetched).
+4. **Rolling back:** the previous code first, then `006_site_expansion_rollback.sql` (drops the two columns and the streaks).

@@ -8,6 +8,7 @@ from src import admin
 from src import database, feedback, heartbeat
 from src.safelog import log_failure, safe_error
 from src import fetching
+from src import outages
 from src import parsing
 from src import scheduling
 from src import telegramMessenger
@@ -17,15 +18,20 @@ from urllib.parse import urljoin
 
 # Modes that process_website can handle today.
 # json (mangadex) gets added here once it is implemented.
-SUPPORTED_MODES = ("html", "html_li_block")
+SUPPORTED_MODES = ("html", "html_li_block", "json_in_html")
 
 CLAIM_BATCH = 500           # rows taken from the queue per dispatch pass
 MAX_DISPATCH_PASSES = 10    # so one run sends at most 5000 rows; the rest waits for the next run
 MAX_PRINTED_SKIPPED = 25    # unrecognised links printed per site (the rest are only counted)
+MAX_PRINTED_HELD = 3        # held-back chapter jumps described in the log per site (the rest are only counted)
 
 
 def utcnow():
     """The one place the run reads the clock (tests replace it)."""
+    return datetime.now(timezone.utc)
+
+
+def utc_now():
     return datetime.now(timezone.utc)
 
 
@@ -69,6 +75,8 @@ def _pick_winners(items, fetched_novels):
     """Highest chapter per tracked slug (the first one seen wins a tie), plus the items we ignored."""
     winners, skipped = {}, []
     for item in items:
+        if item.get("quiet"):
+            continue            # listed, but the site says no chapter is out yet: a title only, never an alert
         slug, chapter = item.get("slug"), item.get("chapter")
         if not slug or chapter is None or slug not in fetched_novels:
             skipped.append(_describe_skipped(item))
@@ -79,18 +87,32 @@ def _pick_winners(items, fetched_novels):
     return winners, skipped
 
 
-def _collect_rows(winners, fetched_novels, chapter_url_for):
-    """Rows for the winners that are newer than what the database has, in the database's order."""
+def _jump_is_held(stored, new, max_jump):
+    """The chapter-jump guard (rule max_chapter_jump): a new number more than max_jump above a stored number
+    of 0 or more is held. A stored -1 means 'not scraped yet' and is exempt. Exactly max_jump above passes."""
+    return bool(max_jump) and stored >= 0 and new - stored > max_jump
+
+
+def _collect_rows(winners, fetched_novels, chapter_url_for, max_jump=None, held=None):
+    """Rows for the winners that are newer than what the database has, in the database's order.
+    A row the jump guard holds is dropped (nothing queued, nothing stored, so latest_chap cannot be poisoned); it
+    is described in `held` when the caller passes a list. The guard keeps no state: next run starts fresh."""
     rows = []
     for name, info in fetched_novels.items():
         item = winners.get(name)
         if item is None or float(item["chapter"]) <= float(info["latest_chap"]):
             continue
+        if _jump_is_held(float(info["latest_chap"]), float(item["chapter"]), max_jump):
+            if held is not None:
+                held.append({"novel_name": name, "title": clean_title(item.get("title")),
+                             "stored": float(info["latest_chap"]), "new": float(item["chapter"])})
+            continue
         rows.append({
             "id": info["id"],
             "novel_name": name,
             "latest_chap": item["chapter"],
-            "chapter_url": chapter_url_for(item),
+            "chapter_url": item["chapter_url"] if item.get("chapter_url") else chapter_url_for(item),
+            "link_tier": item.get("link_tier") or 1,
             "display_title": clean_title(item.get("title")),
             "access_state": _access_state(item.get("locked")),
             "unlock_at": item.get("unlock_at"),
@@ -99,23 +121,26 @@ def _collect_rows(winners, fetched_novels, chapter_url_for):
     return rows
 
 
-def compilation_fnct(items, fetched_novels, rules):
-    """html sites. items come from parsing.parse_page. Returns (rows, skipped)."""
+def compilation_fnct(items, fetched_novels, rules, held=None):
+    """html sites. items come from parsing.parse_page. Returns (rows, skipped). `held` (optional list) collects the
+    rows the chapter-jump guard held back."""
     winners, skipped = _pick_winners(items, fetched_novels)
     base_url = rules["base_url"]
-    return _collect_rows(winners, fetched_novels, lambda item: urljoin(base_url, item["href"])), skipped
+    return _collect_rows(winners, fetched_novels, lambda item: urljoin(base_url, item["href"]),
+                         rules.get("max_chapter_jump"), held), skipped
 
 
-def compilation_fnct_li_block(items, fetched_novels, rules):
-    """html_li_block sites (mgeko): the chapter URL comes from a template, not from a link."""
+def compilation_fnct_li_block(items, fetched_novels, rules, held=None):
+    """html_li_block sites: the chapter URL is the one parse_page already resolved through the link tiers when the
+    site declares link_tier, otherwise it comes from chapter_url_template (mgeko's way)."""
     winners, skipped = _pick_winners(items, fetched_novels)
-    chapter_re = re.compile(rules["chapter_regex"])
 
     def chapter_url_for(item):
+        chapter_re = re.compile(rules["chapter_regex"])
         token = chapter_re.search(item["chapter_text"] or "").group(1)      # "1-1" stays "1-1" in the URL
         return urljoin(rules["base_url"], rules["chapter_url_template"].format(slug=item["slug"], chapter=token))
 
-    return _collect_rows(winners, fetched_novels, chapter_url_for), skipped
+    return _collect_rows(winners, fetched_novels, chapter_url_for, rules.get("max_chapter_jump"), held), skipped
 
 
 def find_title_updates(titles, fetched_novels, skip_ids=()):
@@ -137,7 +162,35 @@ def _site_result(site_id, web_url, status="ok", error=None):
     return {
         "site_id": site_id, "web_url": web_url, "status": status, "error": error,
         "rows": [], "title_updates": [], "skipped": [],
+        # True / False for a site that uses link tiers (the whole listing fell below the starting tier or not),
+        # None otherwise; the database turns N such runs in a row into 'degraded' (see record_site_result)
+        "fallback_run": None,
+        "held_chapters": 0,                 # chapters the jump guard held back this run
+        "held_examples": [],                # up to MAX_PRINTED_HELD of them (title, stored, new) for the admin alert
     }
+
+
+def _fetch_pages(site_id, web_url, site_rules, max_attempts):
+    """Fetch and parse every page of one run (rule fetch_pages), then merge them into one page result.
+    Returns (page, failed_pages, total_pages, downloaded_any). page is None when no page could be used;
+    downloaded_any tells a page that could not be downloaded at all from one that downloaded but held no data.
+    Pages are read one after the other."""
+    now = utc_now()
+    urls = parsing.pages_to_fetch(site_rules, now)
+    pages, downloaded = [], 0
+    for url in urls:
+        html_structure = retry(fetching.fetch_html, max_attempts, url)
+        if not html_structure:
+            print(f"{site_id}: {url}: page could not be fetched")
+            continue
+        downloaded += 1
+        parsed = parsing.parse_page(html_structure, site_rules, now=now)
+        if parsed["diagnostics"].get("json") != "ok" or not parsed["items"]:
+            print(f"{site_id}: {url}: page data not found")
+            continue
+        pages.append(parsed)
+    merged = parsing.merge_pages(pages) if pages else None
+    return merged, len(urls) - len(pages), len(urls), downloaded > 0
 
 
 def _status_error(status, diagnostics):
@@ -145,6 +198,8 @@ def _status_error(status, diagnostics):
     invalid = diagnostics.get("invalid_chapters", 0)
     offsite = diagnostics.get("offsite_urls", 0)
     if status == "failed":
+        if diagnostics.get("json") == "missing":
+            return "page data not found (script, block or entries missing)"
         dropped = []
         if invalid:
             dropped.append(f"{invalid} chapter number(s) out of range")
@@ -179,17 +234,35 @@ def process_website(site_id, web_url, site_parse_rules):
         result["status"] = "skipped"
         return result
 
-    html_structure = retry(fetching.fetch_html, max_attempts, web_url)
-    if not html_structure:
-        result["status"], result["error"] = "failed", "fetch failed"
-        return result
-
-    page = parsing.parse_page(html_structure, site_rules)
+    failed_pages = total_pages = 0
+    if site_rules.get("fetch_pages"):
+        page, failed_pages, total_pages, downloaded_any = _fetch_pages(site_id, web_url, site_rules, max_attempts)
+        if page is None:
+            result["status"] = "failed"
+            result["error"] = "page data not found (script, block or entries missing)" if downloaded_any else "fetch failed"
+            return result
+    else:
+        html_structure = retry(fetching.fetch_html, max_attempts, web_url)
+        if not html_structure:
+            result["status"], result["error"] = "failed", "fetch failed"
+            return result
+        page = parsing.parse_page(html_structure, site_rules)
     diagnostics = page["diagnostics"]
+    result["fallback_run"] = parsing.fallback_run(diagnostics)
+    if "window_minutes" in diagnostics:
+        window = diagnostics["window_minutes"]
+        print(f"{site_id}: {web_url}: this listing reaches back about {window // 60}h {window % 60:02d}m")
     result["status"] = parsing.classify_site(diagnostics, True, None)
     result["error"] = _status_error(result["status"], diagnostics)
     if result["status"] == "failed":
         return result
+    if failed_pages:
+        # some of the pages could not be read: what was read is still compared (a comic only ever alerts from data
+        # that was really read), but the site is not healthy
+        if result["status"] == "ok":
+            result["status"] = "degraded"
+        reason = f"{failed_pages} of {total_pages} pages could not be read"
+        result["error"] = f"{result['error']}; {reason}" if result["error"] else reason
 
     novels_list = retry(database.fetch_novels, max_attempts, site_id)
     if novels_list is None:
@@ -209,10 +282,24 @@ def process_website(site_id, web_url, site_parse_rules):
     }
 
     compile_fnct = compilation_fnct_li_block if site_rules["mode"] == "html_li_block" else compilation_fnct
-    rows, skipped = compile_fnct(page["items"], fetched_novels, site_rules)
+    held = []
+    rows, skipped = compile_fnct(page["items"], fetched_novels, site_rules, held=held)
 
     result["rows"] = rows
     result["skipped"] = skipped
+    if held:
+        # The guard holds a suspicious jump instead of alerting on it; the site shows as degraded until the number
+        # is fixed (next run) or settled by hand. Counts only in the health text; a few examples go to the log.
+        result["held_chapters"] = len(held)
+        result["held_examples"] = [{"title": example["title"] or example["novel_name"], "stored": example["stored"],
+                                    "new": example["new"]} for example in held[:MAX_PRINTED_HELD]]
+        if result["status"] == "ok":
+            result["status"] = "degraded"
+        reason = f"{len(held)} chapter jump(s) held back"
+        result["error"] = f"{result['error']}; {reason}" if result["error"] else reason
+        for example in held[:MAX_PRINTED_HELD]:
+            print(f"{site_id}: {web_url}: held back: {example['title'] or example['novel_name']} "
+                  f"(stored {example['stored']:g}, scraped {example['new']:g})")
     result["title_updates"] = find_title_updates(page["titles"], fetched_novels, {row["id"] for row in rows})
 
     for data in skipped[:MAX_PRINTED_SKIPPED]:
@@ -319,9 +406,57 @@ def dispatch_queue(delivery=None, rules=None):
     return total
 
 
-def run_admin_tasks(rules, now):
-    """Step 11: tell the admins about sites that keep failing, and send the daily digest when it is due.
-    Never raises into run(): a problem here must not fail a scrape that otherwise worked."""
+def send_site_events(admin_ids, events, now, rules):
+    """The immediate messages for what this run produced (admin.site_events): a sustained link fallback, the first run of
+    held chapter jumps, and the all-clear after a reported failure. Each is sent once and is not retried: the daily digest
+    still shows the state. One that cannot be built or delivered never stops the others."""
+    delivered = 0
+    for event in events or []:
+        try:
+            text = admin.build_event_message(event, now, rules)
+            if text and telegramMessenger.send_admin(admin_ids, text)["delivered"] > 0:
+                delivered += 1
+        except Exception as error:
+            print(f"admin: an event message could not be sent ({type(error).__name__})")
+    print(f"admin: {len(events or [])} site event(s), {delivered} delivered")
+
+
+def run_outage_notices(results, recorded, rules, now):
+    """Step 11b: tell a site's followers once that it has been unreachable for hours (outages.OUTAGE_NOTICE_AT failed runs in
+    a row), and once more when it works again. Nothing is sent while sending is paused or when that cannot be read, and
+    anything that cannot be read, sent or saved is simply tried again next run. Never raises into run(); prints counts only."""
+    try:
+        if database.sending_paused_state() is not False:
+            return
+        try:
+            flags = outages.parse_state(database.get_app_state(outages.STATE_KEY))
+        except Exception:
+            print("outage notices: the saved state could not be read, none sent")
+            return
+        for action in outages.plan(results, recorded, flags):
+            followers = database.site_follower_chat_ids(action["web_id"])
+            if followers is None:
+                print(f"outage notices: followers of one site could not be read ({action['kind']}), will retry")
+                continue
+            delivered = 0
+            if followers:
+                delivered = telegramMessenger.send_text(followers, outages.build_notice(action, rules))["delivered"]
+            print(f"outage notices: {action['kind']}, {delivered} of {len(followers)} follower(s) reached")
+            if followers and delivered == 0:
+                continue                                    # nobody was reached: try again next run
+            if action["kind"] == "delayed":
+                flags[action["web_id"]] = now.isoformat()
+            else:
+                flags.pop(action["web_id"], None)
+            if not database.set_app_state(outages.STATE_KEY, outages.dump_state(flags)):
+                print("outage notices: the state could not be saved; the notice may be sent again next run")
+    except Exception as error:
+        print(f"outage notices: step failed ({type(error).__name__}), continuing")
+
+
+def run_admin_tasks(rules, now, events=None):
+    """Step 11: tell the admins about sites that keep failing and about this run's site events, and send the daily digest
+    when it is due. Never raises into run(): a problem here must not fail a scrape that otherwise worked."""
     admin_ids = admin.get_admin_chat_ids()
     if not admin_ids:
         print("admin: ADMIN_TELEGRAM_USER_IDS is not set, alerts and the digest are skipped")
@@ -337,6 +472,10 @@ def run_admin_tasks(rules, now):
     if reported:
         database.ack_site_alerts(reported)
     print(f"admin: {len(alerts)} site alert(s), {len(reported)} delivered")
+
+    # this run's events: a sustained fallback, held jumps, the all-clear after a failure alert
+    if events:
+        send_site_events(admin_ids, events, now, rules)
 
     # 12.4  the digest is due once per day after 23:35 IST
     try:
@@ -405,17 +544,29 @@ def run():
     # 4
     results = finding_updated_novels(site_id, web_url, site_parse_rules)
 
-    # 5  site health (fail-soft)
+    # 5  site health (fail-soft). The health rows are read first, as they were before this run: a recovery wipes
+    #    failure_alerted, and "was this already reported" is what the all-clear and the once-per-episode alerts need.
     counts = {"ok": 0, "degraded": 0, "failed": 0, "skipped": 0}
     record_failures = 0
+    previous_rows = database.fetch_site_health_rows()
+    recorded = {}
     for result in results:
         counts[result["status"]] = counts.get(result["status"], 0) + 1
         if result["status"] == "skipped":
             continue
-        if database.record_site_result(result["site_id"], result["status"], result["error"]) is None:
+        answer = database.record_site_result(result["site_id"], result["status"], result["error"], fallback=result.get("fallback_run"))
+        if answer is None:
             record_failures += 1
+        else:
+            recorded[result["site_id"]] = answer
     print(f"sites: ok={counts['ok']} degraded={counts['degraded']} failed={counts['failed']} "
           f"skipped={counts['skipped']} (health not recorded for {record_failures})")
+    try:
+        site_events = admin.site_events(results, recorded, {row["web_id"]: row for row in previous_rows}, site_parse_rules,
+                                        known=bool(previous_rows))
+    except Exception as error:                      # events are a courtesy: they must never stop the run
+        print(f"admin: this run's site events could not be worked out ({type(error).__name__})")
+        site_events = []
 
     # 6  titles never touch updated_at (D4); fail-soft
     title_updates = [update for result in results for update in result["title_updates"]]
@@ -464,10 +615,13 @@ def run():
 
     # 11  admin alerts and the daily digest (a failure here never fails the run)
     try:
-        run_admin_tasks(site_parse_rules, utcnow())
+        run_admin_tasks(site_parse_rules, utcnow(), events=site_events)
     except Exception as exc:
         print(f"admin: step failed ({type(exc).__name__}), continuing")
         log_failure("admin", exc)
+
+    # 11b  one-time notices to the followers of a site that has been down for hours (a failure here never fails the run)
+    run_outage_notices(results, recorded, site_parse_rules, utcnow())
 
     # 12
     database.update_scraper_logs(row_id)
