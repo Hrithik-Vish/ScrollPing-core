@@ -38,7 +38,7 @@ I can't read Mgeko right now, so alerts for the novels you follow there may be l
 A site that is **already** failing for six or more runs in a row when this code first runs is announced on that run, and its followers get the delayed notice then (this is what the notice is for, but expect it once if a site is down at deploy time). If you would rather not, mark that site's id in the `outage_notices` row by hand before deploying: `{"<site id>": "manual"}`.
 
 ## SQL
-[[schema]]: `site_follower_chat_ids(p_web_id uuid)` returns `chat_id bigint`, `STABLE`, `SECURITY DEFINER`, executable only by `service_role`; migration `007_site_followers.sql`, rollback `007_site_followers_rollback.sql`, tests `007_site_followers_tests.sql`. The migration, its test blocks and its rollback were run on a local PostgreSQL 16 against stub tables (follower rules: active and reading only, one row per person, an unknown or NULL site gives no rows), including a wrong version of the function that the blocks catch. It still needs one run on a throwaway Supabase project before production.
+[[schema]]: `site_follower_chat_ids(p_web_id uuid)` returns `chat_id bigint`, `STABLE`, `SECURITY DEFINER`, executable only by `service_role`; migration `007_site_followers.sql`, rollback `007_site_followers_rollback.sql`, tests `007_site_followers_tests.sql`. The migration, its test blocks and its rollback were run on a local PostgreSQL 16 against stub tables (follower rules: active and reading only, one row per person, an unknown or NULL site gives no rows), including a wrong version of the function that the blocks catch.
 
 ## Related notes
 [[admin]] · [[main]] · [[schema]] · [[site_expansion]]
