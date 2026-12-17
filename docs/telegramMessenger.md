@@ -86,6 +86,9 @@ One user's rows become one or more messages:
 `send_text` is the general one; `send_admin` is the same call under the name the admin step uses. The outage notice to a site's followers ([[outages]]) uses `send_text` too.
 Sends one HTML text to each chat (admin alerts and the daily digest, see [[admin]]) with the same classification and retry rounds, but no queue and no acknowledgements. A refused message gets one more try as plain text (tags stripped). Returns counts of chats reached and not reached; [[main]] acts only on `delivered > 0`. Raises like `send_all` for a missing or rejected token.
 
+## Link kinds and sites without numbers
+Done in phase M1 of the message pass (Dec 2026): the header is `🔔 New chapters`, a line is tagged by link kind as above, and a site without chapter numbers says `new chapter`. The plain-text fallback follows the same rules. `tests/test_alert_wording.py` checks the tag for every pair of site and row tier, the order of badge and tag, the label, the html/plain agreement and the whole approved layout. The admin side of the pass is done too: the immediate alerts and the digest wording are in [[admin]] (phase M2) and the one-time notice to a site's followers is in [[outages]] (phase M3); see [[site_expansion]].
+
 ## Testing
 - `tests/test_telegram_messenger.py` drives the real code with a scripted `FakeBot` (per-chat outcomes: success or an exception) and a recording `FakeDelivery`; `asyncio.sleep` is replaced so nothing waits and the spacing clock is frozen. Async code is driven with `asyncio.run`, so no pytest plugin is needed.
 - The tests pin things that are easy to break unnoticed: acknowledgement **timing** (send, ack, send, ack), which ids `blocked` receives, the three-step fallback including the exact plain text, the retried count, and that nothing in the module imports the database.
@@ -99,6 +102,3 @@ Sends one HTML text to each chat (admin alerts and the daily digest, see [[admin
 
 ## Related notes
 [[main]] · [[scheduling]] · [[admin]] · [[database]] · [[bot]] · [[pytest]]
-
-## Link kinds and sites without numbers
-Done in phase M1 of the message pass (Dec 2026): the header is `🔔 New chapters`, a line is tagged by link kind as above, and a site without chapter numbers says `new chapter`. The plain-text fallback follows the same rules. `tests/test_alert_wording.py` checks the tag for every pair of site and row tier, the order of badge and tag, the label, the html/plain agreement and the whole approved layout. The admin side of the pass (digest wording, immediate alerts, the all-clear and the user notice) is still to come; see [[site_expansion]].

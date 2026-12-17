@@ -20,7 +20,7 @@ With the bot's settings (5, 0.5/s) a burst of 5 commands is fine, then roughly o
 ## Details
 - **Injectable clock**, so tests advance time instead of sleeping.
 - **Memory is bounded.** At most `max_tracked` senders are remembered. Senders whose bucket is full again are forgotten (indistinguishable from new ones, so a limited sender is never let off early); that purge runs at most once per `purge_interval` seconds, not on every new sender. If the table is still full, a new sender gets `"drop"` (silent) until space frees up. `protected` keys, which the bot sets to the admin ids, are always admitted.
-- The bot also has a second, **global** bucket behind this one (see [[bot]]).
+- The bot also has a second, **global** bucket behind this one: the same class with a burst of 20, a refill of 5 per second and a warning cooldown of 60 seconds (`botadmin.GLOBAL_BURST`, `GLOBAL_REFILL_PER_SECOND`). It drops silently past its limit and admins skip it (see [[bot]]).
 - State is in memory: it resets when the bot restarts, which is fine for one process.
 - Not to be confused with python-telegram-bot's `AIORateLimiter`, which throttles *outgoing* messages. This module limits *incoming* ones.
 

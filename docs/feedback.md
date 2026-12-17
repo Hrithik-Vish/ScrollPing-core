@@ -1,6 +1,6 @@
 # feedback.py — /feedback and its own database
 
-**Status:** built (Dec 2026): `src/feedback.py`, the `/feedback` handlers in [[bot]], the database setup in `docs/migrations/feedback/`, and the feedback section of the daily admin digest ([[admin]], [[main]]). Covered by `tests/test_feedback.py`, `tests/test_admin_feedback.py`, the feedback cases in `tests/test_admin_step.py`, and the SQL checks script.
+**Status:** built (Dec 2026): `src/feedback.py`, the `/feedback` handlers in [[bot]], the second Supabase project that holds the data (created by hand, see *The separate database*), and the feedback section of the daily admin digest ([[admin]], [[main]]). Covered by `tests/test_feedback.py`, `tests/test_admin_feedback.py` and the feedback cases in `tests/test_admin_step.py`.
 
 ## Purpose
 Let people send a bug report, an idea, a website request or any other message, and keep it somewhere the owner can read it, without cluttering the main database and without keeping the sender's Telegram id.
@@ -23,7 +23,7 @@ Only registered people can use it (like `/add`); a paused account may still send
 The cap is also checked when `/feedback` is opened and again when a category button is tapped, so nobody types a long message only to hear they are at the limit. If the database call fails, the person stays in the waiting state and is asked to send the message again; a write is never retried automatically, so one message cannot be stored twice.
 
 ## The separate database
-The feedback tables live in a **second Supabase project**, so a problem or a full table there cannot touch the scraper or the bot's main data, and `src/feedback.py` has its own lazily created client and never imports `database.py`. The setup is in [`migrations/feedback/`](migrations/feedback): `feedback_001_setup.sql` (safe to run twice), `feedback_001_checks.sql` (ends with `ALL CHECKS PASSED`; uses fake ids and removes its own rows) and `feedback_001_rollback.sql` (removes everything, including stored feedback). Enable `pg_cron` in that project before the setup, for the nightly job below.
+The feedback tables live in a **second Supabase project**, so a problem or a full table there cannot touch the scraper or the bot's main data, and `src/feedback.py` has its own lazily created client and never imports `database.py`. **The setup SQL is not in the repository.** The project was created by hand in the Supabase SQL editor and the script was not saved, so there is no `migrations/feedback/` folder. The live database is the source of truth: if the feedback project ever has to be rebuilt, generate the SQL from it first (for example with `supabase db dump`, or by copying the table, function, grant and policy definitions from the dashboard) and then save that script in the repository. The objects below are what such a script has to recreate, and `pg_cron` must be enabled in that project for the nightly job.
 
 | Object | What it is |
 |---|---|
@@ -71,7 +71,7 @@ Closing feedback never lowers a website's request count. There is no automatic c
 - **Count distinct people, not requests,** for website requests: three requests from one person are one vote.
 - **A rejected message does not count toward the cap,** because it never reaches the database call.
 - **Priority is not stored.** Categories are plain values; the owner reads the counts per category and decides the order himself.
-- **No per-message notification to the owner.** Everything is stored; the daily digest will carry the counts.
+- **No per-message notification to the owner.** Everything is stored; the daily digest carries the counts.
 - **Analytics are deliberately left out** until there are real users to measure.
 
 ## Not built yet
