@@ -22,7 +22,7 @@ Why this shape: GitHub's `schedule` trigger is best effort. Runs start late unde
 
 Running twice an hour is safe: every run compares against the database and only notifies on a change, so a second run right after the first finds nothing new and never double-sends. A `concurrency` group (`scraper`, `cancel-in-progress: false`) makes a slow run delay the next one instead of overlapping it. Note that GitHub keeps at most **one** waiting run per group: if a third arrives while one runs and one waits, the older waiting run is cancelled. That is fine here, because every run is idempotent (the queue's unique key and the claim function stop double sends), and the workflow's `timeout-minutes` stays below the database's 30-minute stale-row recovery.
 
-- **Secrets** (repository secrets): `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, and `ADMIN_TELEGRAM_USER_IDS` (comma-separated Telegram ids that receive site-failure alerts and the daily digest; if the secret is missing or empty both are simply skipped). Optional: `FEEDBACK_SUPABASE_URL` and `FEEDBACK_SUPABASE_SECRET_KEY` (the separate feedback project, read once a day for the digest's feedback section; without them the section is left out; the bot's `FEEDBACK_HASH_SALT` is never a GitHub secret, see [[feedback]]). `database.py` insists on `SUPABASE_PUBLISHABLE_KEY` at import, which the scraper never uses, so the workflow sets a dummy value inline.
+- **Secrets** (secrets of the GitHub Environment `production`, see *Repository files and GitHub settings* below): `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, and `ADMIN_TELEGRAM_USER_IDS` (comma-separated Telegram ids that receive site-failure alerts and the daily digest; if the secret is missing or empty both are simply skipped). Optional: `HEARTBEAT_URL` (the dead-man's switch monitor, see [[main]]), and `FEEDBACK_SUPABASE_URL` and `FEEDBACK_SUPABASE_SECRET_KEY` (the separate feedback project, read once a day for the digest's feedback section; without them the section is left out; the bot's `FEEDBACK_HASH_SALT` is never a GitHub secret, see [[feedback]]). `database.py` insists on `SUPABASE_PUBLISHABLE_KEY` at import, which the scraper never uses, so the workflow sets a dummy value inline.
 - **Failure visibility:** `main.py` exits non-zero when a run fails (a missing or rejected Telegram token, an unexpected error while sending, or a failed log insert), so the run goes red and GitHub emails the owner. Smaller problems (one site down, some users unreachable) do not turn a run red; they show up in the per-site health row, the admin alert after three failed runs, and the daily digest.
 - **Logs are public** (the repository is), so a run prints counts only: sites ok/degraded/failed/skipped, queue numbers, and the delivery summary. Never ids, titles or message text.
 - **Cadence:** hourly matches what the IP-viability test was built around and is polite to the sites. It can be tightened later by changing the cron-job.org schedule only.
@@ -58,7 +58,7 @@ It listens on `HEALTH_PORT`, or on `PORT`, which Render sets (10000 by default);
 
 ### One-time setup
 1. In Render: **New → Blueprint**, connect the GitHub repository and apply. (Or create a **Web Service** by hand: runtime Python, plan Free, the same build and start commands, health check path `/health`.)
-2. Enter the four environment variables when prompted (they are `sync: false`, so never committed): `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY` (any value; `database.py` requires it) and `TELEGRAM_BOT_TOKEN`.
+2. Enter the five required environment variables when prompted (they are `sync: false`, so never committed): `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY` (any value; `database.py` requires it), `TELEGRAM_BOT_TOKEN` and `ADMIN_TELEGRAM_USER_IDS` (comma-separated Telegram ids; without it `/admin` answers like an unknown command and there is no backlog alarm).
    For `/feedback`, also enter `FEEDBACK_SUPABASE_URL`, `FEEDBACK_SUPABASE_SECRET_KEY` and `FEEDBACK_HASH_SALT` (all three optional: without them the bot starts normally and `/feedback` says it is not available; the setup of that second Supabase project is in [[feedback]]).
 3. Watch the deploy logs: the health endpoint should start and polling begin. Open `https://<service-name>.onrender.com/health` (it should say `ok`), then send `/start` to the bot.
 4. **Keep it awake:** in cron-job.org create a job that does a GET to that `/health` URL **every 5 minutes** (the sleep timer is 15, so 5 leaves room for a missed ping), and turn on failure notifications. A 503 counts as a failure, so you are emailed when the bot stops.
@@ -73,7 +73,7 @@ It listens on `HEALTH_PORT`, or on `PORT`, which Render sets (10000 by default);
 
 ### Risks and fallbacks
 - Keeping a free service awake with a timer leans on free-tier behaviour that Render can change, and some people consider it against the spirit of the free plan. The clean fix is the paid always-on plan, which needs no timer and no `/health` ping (the page can stay; it still gives a monitor something to check).
-- If Render ever becomes unsuitable, the bot is one ordinary Python process that needs outbound internet and four environment variables; any always-on host that can run `python -m src.bot` works the same way. (A Hugging Face Space was considered first and dropped when the free tier stopped covering Docker Spaces.)
+- If Render ever becomes unsuitable, the bot is one ordinary Python process that needs outbound internet and the environment variables listed in `render.yaml`; any always-on host that can run `python -m src.bot` works the same way. (A Hugging Face Space was considered first and dropped when the free tier stopped covering Docker Spaces.)
 - Switching the bot from polling to webhooks, so a Telegram message wakes a sleeping service and no timer is needed, is possible but changes tested code and was not chosen for V1.
 
 ## Rolling out the V1 burn-in (order matters)
@@ -92,11 +92,6 @@ Order matters.
 5. **004 next**, then `docs/migrations/grant_test.sql` (an empty result means pass). Confirm the bot answers and that one scraper run still passes: both use the secret key, which 004 does not touch.
 6. **Rolling back** goes in the reverse order: `004_lock_down_grants_rollback.sql`, then the previous code, then `003_subscription_rules_rollback.sql`. Rolling back 003 also drops `user_caps` and puts the two cron commands it saved back.
 
-## Related notes
-[[bot]] · [[main]] · [[admin]] · [[pytest]] · [[schema]]
-
-The order of a release and how to roll it back is in [[release-process]].
-
 ## Rolling out registration controls and /admin (migration 005)
 1. **Rehearse.** On the throwaway project run `docs/migrations/005_registration_controls.sql`, then the blocks of `005_registration_controls_tests.sql` one at a time (every row `ok = true`), then `grant_test.sql` (empty result).
 2. **005 before the code.** Run `005_registration_controls.sql` in the SQL editor of the real project. The live code keeps working (mode `open`, limit 100). Change the seeds if you want (`/admin` can do it later).
@@ -104,6 +99,19 @@ The order of a release and how to roll it back is in [[release-process]].
 4. **Deploy the code** (merge to `main`; Render deploys after CI passes), then send `/admin` from your account: you should get the list of admin commands. A second account must get the normal unknown-command answer.
 5. **Rolling back:** the previous code first, then `005_registration_controls_rollback.sql` (drops the ban list and the cooldown records).
 6. Dispatch checks the switch on every run: `/admin pause` then trigger a run and look for `sending is paused by the admin switch`; `/admin resume` to undo.
+
+## Rolling out the new sites and link tiers (migration 006)
+Everything of the site expansion ships together (four new sites, link tiers, the fallback streak, the chapter-jump guard). Order matters; what each piece does is in [[site_expansion]].
+1. **Rehearse.** On the throwaway project run `docs/migrations/006_site_expansion.sql`, then the blocks of `006_site_expansion_tests.sql` one at a time (every row `ok = true`), then `grant_test.sql` (empty result). Block 4 of the test script claims every due notification, so never run it on the real project.
+2. **006 before the code.** Run `006_site_expansion.sql` in the SQL editor of the real project, between scraper runs (they start at minutes 5 and 35). The live code keeps working.
+3. **Deploy the code** (the scraper and, since `novel_links` changed, the bot). The first run after it fetches the new sites; their novels appear as users add links to them. Watch the first runs' logs for the new sites' lines (`this listing reaches back ...` for comix, the pages tappytoon fetched).
+4. **Rolling back:** the previous code first, then `006_site_expansion_rollback.sql` (drops the two columns and the streaks).
+
+## Rolling out the outage notice (migration 007)
+1. **Rehearse.** On the throwaway project run `docs/migrations/007_site_followers.sql`, then the three blocks of `007_site_followers_tests.sql` (every row `ok = true`), then `grant_test.sql` (empty result). The tests only read.
+2. **007 before the code.** Run it in the SQL editor of the real project. Old code never calls it.
+3. **Deploy the code.** A site that is already down for six or more runs when the first run starts is announced to its followers on that run (see [[outages]]); mark it in the `outage_notices` row by hand beforehand if you do not want that.
+4. **Rolling back:** the code can stay (without 007 it prints one line and sends no notice), or run `007_site_followers_rollback.sql`.
 
 ## Structural checks and the contact address
 - Run `docs/migrations/schema_checks.sql` in the SQL editor after any migration that adds a table (and before each launch step). An **empty result** means every foreign key to `users` cascades and account deletion is complete. Rows are listed only for problems; a row about leftover sign-up accounts is informational.
@@ -118,18 +126,10 @@ The order of a release and how to roll it back is in [[release-process]].
   2. Add the secrets `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `ADMIN_TELEGRAM_USER_IDS` (and `HEARTBEAT_URL` when you have one) to that environment.
   3. Merge the workflow change and watch one run succeed (repository-level secrets still work until step 4).
   4. Delete the repository-level secrets and any stray empty environment. A run started on a branch other than `main` can no longer read any secret.
-- **The leftover capture workflow** (`runner_capture_test.yml`, SA-012) is a one-off experiment: delete it and `scripts/runner_capture_check.py` with `git rm`. Until then it is locked down like the others (read-only token, pinned, no secrets, no artifact upload).
+- **The one-off capture workflow** (`runner_capture_test.yml`, SA-012) and its script `scripts/runner_capture_check.py` have been deleted, and the test that guarded the leftover workflow went with them. Only `scraper.yml` and `tests.yml` remain.
 - **Dead-man's switch.** See *The dead-man's switch* in [[main]]: create a monitor, expect one ping per hour, grace 2 to 3 hours, and store its URL as the `HEARTBEAT_URL` secret. cron-job.org failure emails cover a rejected dispatch; the monitor covers everything else.
 
-## Rolling out the outage notice (migration 007)
-1. **Rehearse.** On the throwaway project run `docs/migrations/007_site_followers.sql`, then the three blocks of `007_site_followers_tests.sql` (every row `ok = true`), then `grant_test.sql` (empty result). The tests only read.
-2. **007 before the code.** Run it in the SQL editor of the real project. Old code never calls it.
-3. **Deploy the code.** A site that is already down for six or more runs when the first run starts is announced to its followers on that run (see [[outages]]); mark it in the `outage_notices` row by hand beforehand if you do not want that.
-4. **Rolling back:** the code can stay (without 007 it prints one line and sends no notice), or run `007_site_followers_rollback.sql`.
+## Related notes
+[[bot]] · [[main]] · [[admin]] · [[pytest]] · [[schema]]
 
-## Rolling out the new sites and link tiers (migration 006)
-Everything of the site expansion ships together (four new sites, link tiers, the fallback streak, the chapter-jump guard). Order matters; what each piece does is in [[site_expansion]].
-1. **Rehearse.** On the throwaway project run `docs/migrations/006_site_expansion.sql`, then the blocks of `006_site_expansion_tests.sql` one at a time (every row `ok = true`), then `grant_test.sql` (empty result). Block 4 of the test script claims every due notification, so never run it on the real project.
-2. **006 before the code.** Run `006_site_expansion.sql` in the SQL editor of the real project, between scraper runs (they start at minutes 5 and 35). The live code keeps working.
-3. **Deploy the code** (the scraper and, since `novel_links` changed, the bot). The first run after it fetches the new sites; their novels appear as users add links to them. Watch the first runs' logs for the new sites' lines (`this listing reaches back ...` for comix, the pages tappytoon fetched).
-4. **Rolling back:** the previous code first, then `006_site_expansion_rollback.sql` (drops the two columns and the streaks).
+The order of a release and how to roll it back is in [[release-process]].
