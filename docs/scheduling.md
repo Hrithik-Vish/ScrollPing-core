@@ -9,6 +9,9 @@ The pure decisions about **who is notified, when, and with what badge** (no netw
 - `tier`: `standard` or `member`, the user's account type on a site ([[bot]] `/settings`).
 - `alert_timing`: `early`, `when_free` or none, a per-novel override.
 
+## `parse_utc(value)` and `ALERT_TIMINGS`
+`parse_utc` turns a datetime or ISO 8601 text (a trailing `Z` is fine; a naive datetime counts as UTC) into an aware UTC datetime, or `None` when unusable; every function below goes through it. `ALERT_TIMINGS = ("early", "when_free")` is the list of valid per-novel overrides.
+
 ## `resolve_due_at(access_state, unlock_at, alert_timing, tier, now)` → aware UTC datetime
 | Situation | Due |
 |---|---|

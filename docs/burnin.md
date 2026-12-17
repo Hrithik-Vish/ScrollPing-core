@@ -1,8 +1,8 @@
 # V1 burn-in runbook (Phase 9)
 
-**Where this stands (Dec 2026):** the live burn-in has been running on real accounts and real sites since 21 Nov 2026, and the hardened release that followed the security audit is being tested live. The runbook below is still the procedure for taking a release live and watching it.
+**Where this stands (Dec 2026):** the live burn-in has been running on real accounts and real sites since 21 Nov 2026, and its second phase, the hardened release that followed the security audit, has been live since 6 Dec 2026. The runbook below is still the procedure for taking a release live and watching it.
 
-How to take the finished V1 code live safely, what to look at in the first runs, and what to measure over the month. Everything in the repository is built and tested (2,531 tests, the SQL functions, the migrations). What is left can only be verified against the real services, in this order:
+How to take the finished V1 code live safely, what to look at in the first runs, and what to measure over the month. Everything in the repository is built and tested (2,535 tests, the SQL functions, the migrations). What is left can only be verified against the real services, in this order:
 
 1. a read-only **preview** of what the first run would do (nothing is written or sent)
 2. one **local run** with your real `.env`, then a second one that must find nothing
@@ -61,9 +61,9 @@ select u.username, q.chapter, q.access_state, q.unlock_at, q.due_at, q.status, q
 
 ### 1.1 Tests and environment
 ```
-python -m pytest -q                     # 2531 passed, 10 skipped (the 10 are the manual smoke tests)
+python -m pytest -q                     # 2535 passed, 10 skipped (the 10 are the manual smoke tests)
 ```
-Your `.env` needs `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY` (any non-empty value), `TELEGRAM_BOT_TOKEN` and `ADMIN_TELEGRAM_USER_IDS`. The GitHub repository secrets need the same (`ADMIN_TELEGRAM_USER_IDS` was added). Optional but worth doing once: the two manual smoke tests (`docs/pytest.md`).
+Your `.env` needs `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY` (any non-empty value), `TELEGRAM_BOT_TOKEN` and `ADMIN_TELEGRAM_USER_IDS`; `.env.example` lists every variable, including the optional ones. The scraper's GitHub secrets (in the `production` environment) need the same, minus the publishable key (the workflow sets a dummy). Optional but worth doing once: the two manual smoke tests (`docs/pytest.md`).
 
 ### 1.2 Preview: what would the first run do? (read-only)
 ```
@@ -77,7 +77,7 @@ Expected shape:
 SITES
   ok        https://asurascans.com/: 6 new chapter(s), 12 title(s) to store
   ok        https://hivetoons.org/: 0 new chapter(s), 4 title(s) to store
-  ...
+  ...                                   (one line per site: nine sites today)
 
 CHAPTERS THAT WOULD BE QUEUED (newest chapter per novel)
   Killer Pietro Ch. 156 [locked until 2026-11-14T08:41:27+00:00] -> 1 now, 1 later
@@ -105,7 +105,7 @@ python main.py
 Expected output (counts only; the order is the order of the steps):
 ```
 queue maintenance: recovered=0 cancelled=0 expired=0
-sites: ok=5 degraded=0 failed=0 skipped=1 (health not recorded for 0)
+sites: ok=9 degraded=0 failed=0 skipped=1 (health not recorded for 0)
 titles: 12 of 12 updated
 queue: 6 records, 6 new, 0 failed to insert
 novels: 3 of 3 updated
@@ -113,6 +113,7 @@ telegram: sent=6 blocked=0 bad_request=0 failed=0 retried=0
 admin: 0 site alert(s), 0 delivered
 admin: digest sent to 1 admin(s)
 ```
+An `admin: N site event(s), M delivered` line follows the alert line only when something happened that run (a sustained link fallback, held chapter jumps or a recovery; see [[admin]]), and the outage notices ([[outages]]) print their own `outage notices: …` lines only when a site has been down for six runs or comes back.
 Notes:
 - `skipped=1` is mangadex (no rules for its mode yet).
 - **The very first run sends the daily digest immediately**, because there is no "last sent" marker yet. After that it comes once a day after 23:35 IST.

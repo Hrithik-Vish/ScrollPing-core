@@ -21,6 +21,8 @@ Run it with `python -m src.bot` (needs `TELEGRAM_BOT_TOKEN` and the three `SUPAB
 | `/help` | Command list and supported sites (a site worded differently has a short note after its name). |
 | `/cancel` | Abandons a half-finished `/add` or `/feedback`. |
 
+The command menu Telegram shows (`BOT_COMMANDS`) lists every command except `/start` and the hidden `/admin`.
+
 Anything else gets a short hint: plain text without `/add` ("send /add first"), non-text messages ("I only understand text"), unknown commands.
 
 ## How adding a novel works
@@ -100,9 +102,6 @@ A site's rule can carry `message_profile` and `show_chapter_number: false`; the 
 - `chapter_label(latest, site)` and `chapter_text(latest, site)` take the site's own rules dict; `site_view(group, rules)` and `novel_view(row, rules)` pass it. Without rules everything is worded as before. Site names inside the profile texts are escaped exactly once.
 - `sites_text(rules)` (used by `/help` and `/add`) appends ` — note` for a site with a profile.
 
-## Related notes
-[[feedback]] · [[novel_links]] · [[ratelimiter]] · [[database]] · [[scheduling]] · [[telegramMessenger]] · [[main]] · [[schema]] · [[deployment]] · [[pytest]]
-
 ## Registration control and /admin (SA-003, SA-004)
 - **Who may register.** `/start` for a new Telegram id calls [[database]].`register_user`: it asks `registration_check` (banned, cooldown after a self-deletion, closed, invite code, full) and only then creates the auth user. A banned person gets the same text as a closed site, so a ban is not revealed. An existing user is never asked. The database trigger repeats the hard rules at insert time, so two people racing for the last slot cannot both get it. The settings are in `app_state` and change with `/admin`, no deploy.
 - **`/admin`** works only for the ids in `ADMIN_TELEGRAM_USER_IDS` (the bot service needs the variable too). It is **not in the Telegram command menu**. Anyone else gets exactly the unknown-command answer. `/admin` alone lists every admin command in plain words. Subcommands: `status`, `pause`, `resume`, `mode open|invite|closed`, `cap <n>`, `invite <code>|off`, `ban <id> [reason]`, `unban <id>`, `banned`, `remove <id>`, `forgive <id>`, `user <id>`. Admins cannot ban or remove an admin id. Replies contain counts only, never titles, names or messages. Code: `src/botadmin.py`.
@@ -111,3 +110,6 @@ A site's rule can carry `message_profile` and `show_chapter_number: false`; the 
 - **Last scrape.** `/admin status` shows how long ago the newest site check finished (from `site_health`), with a warning after 3 hours.
 - **Backlog alarm.** The bot handles one update at a time (verified in the installed python-telegram-bot: default `max_concurrent_updates` is 1), so a deep update queue means it is falling behind. Every 30 seconds it checks; at 50 or more waiting updates it messages the admins (at most once per 30 minutes). `/admin status` shows the live number. No database writes. Concurrent updates were left off on purpose: they would give up per-user ordering and add a new class of races.
 - Tests: `tests/test_admin_bot.py`, `tests/test_registration.py`.
+
+## Related notes
+[[feedback]] · [[novel_links]] · [[ratelimiter]] · [[database]] · [[scheduling]] · [[telegramMessenger]] · [[main]] · [[schema]] · [[deployment]] · [[pytest]]

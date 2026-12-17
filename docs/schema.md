@@ -1,6 +1,6 @@
 # Database schema (Supabase / PostgreSQL)
 
-The Supabase project is the source of truth; this note is the SQL and the reasoning behind it, as applied in Nov 2026. Code that uses it: [[database]]. The V1 burn-in additions (queue, tiers, titles, health, SQL functions) are in their own section, and their exact SQL is in [`migrations/001_v1_burnin.sql`](migrations/001_v1_burnin.sql). The follow rules (limits, cleanup of never-seen novels) and the permission lockdown come after them, in [Subscription rules](#subscription-rules) and [Permissions](#permissions), followed by [Registration controls](#registration-controls-migration-005).
+The Supabase project is the source of truth; this note is the SQL and the reasoning behind it, current through migration 007 (Dec 2026). Code that uses it: [[database]]. The original tables come first. Then each migration has its own section, in the order they were applied: the V1 burn-in additions (queue, tiers, titles, health, SQL functions; exact SQL in [`migrations/001_v1_burnin.sql`](migrations/001_v1_burnin.sql)), [Subscription rules](#subscription-rules) (003), [Permissions](#permissions) (004), [Registration controls](#registration-controls-migration-005), [Link tiers](#link-tiers-and-the-sustained-fallback-rule-migration-006) (006) and [Site followers](#site-followers-migration-007) (007). The files are listed in [`README.md`](README.md); the feedback database is separate and described in [[feedback]].
 
 ## Tables
 ```sql
@@ -81,6 +81,8 @@ create table scraper_logs (
 | daily 00:00 | delete `scraper_logs` rows older than 5 days |
 | Sundays 00:00 | delete novels with no subscribers |
 | Sundays 00:05 | delete websites with no novels |
+| daily 00:10 | `cleanup-notification-logs`: delete finished queue rows (see *V1 burn-in additions*; migration 001) |
+| hourly, minute 17 | `purge-recent-deletions`: forget the deleted-account cooldown records (see *Registration controls*; migration 005) |
 
 Interactions worth knowing:
 - The follow function sets `updated_at = now()` when it creates a novel. A null `updated_at` never matches the `< now() - interval` comparisons, so without it a novel nobody follows would live forever; with it, that novel goes after 97 days. A novel that **someone follows** is never touched by the 90-day and 97-day jobs. A never-seen novel (`latest_chap = -1`) is deleted as soon as its last follower unfollows (see [Subscription rules](#subscription-rules)), so a wrong link does not stay in the table.
@@ -98,7 +100,7 @@ Applied with [`migrations/001_v1_burnin.sql`](migrations/001_v1_burnin.sql); it 
 - **`user_site_tiers`** `(user_id, web_id, tier)`, unique on `(user_id, web_id)`: whether the user is a standard reader or a member on a site with early access. Members default to being told early, standard readers when a chapter becomes free.
 - **`pending_notifications`**, the delivery queue: `user_id`, `novel_id`, `chapter`, `chapter_url`, `link_tier` (`smallint`, 1 to 3, default 1; added by migration 006), `access_state`, `unlock_at`, `due_at`, `status`, `attempts`, `last_attempt_at`, `error_detail`, `created_at`, `sent_at`. **Unique on `(user_id, novel_id, chapter)`**, which makes re-queueing a chapter a no-op and is what lets a crash between "queue" and "advance the novel" cost nothing. Indexes cover the due scan and the stale-`sending` scan.
 - **`site_health`** `(web_id` primary key`, last_status, consecutive_failures, failure_alerted, failing_since, last_failed_at, last_resolved_at, last_ok_at, last_error, fallback_runs)` (`fallback_runs`, default 0, added by migration 006).
-- **`app_state`** `(key, value, updated_at)`: tiny key/value store: `last_digest_sent_at`, the two default follow limits (`default_subscription_cap`, `default_unseen_cap`), and the two cron commands that migration 003 replaced (`backup_cron_archive_job_before_003`, `backup_cron_delete97_job_before_003`), kept so its rollback can restore them.
+- **`app_state`** `(key, value, updated_at)`: tiny key/value store: `last_digest_sent_at`, the two default follow limits (`default_subscription_cap`, `default_unseen_cap`), the registration and sending settings of migration 005 (see *Registration controls*), `outage_notices` (the follower-notice state the scraper writes, see [[outages]]), and the two cron commands that migration 003 replaced (`backup_cron_archive_job_before_003`, `backup_cron_delete97_job_before_003`), kept so its rollback can restore them.
 
 ### SQL functions
 All are `SECURITY DEFINER` with a fixed `search_path`, and executable **only by `service_role`** (revoked from `PUBLIC`, `anon` and `authenticated`; the test script checks this against the real project).
@@ -124,9 +126,6 @@ All are `SECURITY DEFINER` with a fixed `search_path`, and executable **only by 
 - Everything below cascades: deleting a **user** removes their tier rows and queue rows; deleting a **novel** (the 97-day and no-subscriber jobs, or the last follower of a never-seen novel leaving) removes its queue rows; deleting a **website** (the Sunday job, when it has no novels) removes its `site_health` row and every user's saved tier for it. The last one means a user who saved an account type and then stopped following everything on that site is simply asked again next time. Keeping websites that still have tier rows would be a small change to that Sunday statement.
 - The queue holds at most a few rows per user and chapter, and finished rows are deleted by retention, so it stays far below the free tier's 500 MB.
 - Timestamps are `timestamptz`; the Python side compares them in UTC and shows people IST only in admin messages.
-
-## Related notes
-[[database]] · [[bot]] · [[main]] · [[scheduling]]
 
 ## Subscription rules
 Applied with [`migrations/003_subscription_rules.sql`](migrations/003_subscription_rules.sql) (safe to run twice) and undone by [`migrations/003_subscription_rules_rollback.sql`](migrations/003_subscription_rules_rollback.sql). Its checks are in [`migrations/003_subscription_rules_tests.sql`](migrations/003_subscription_rules_tests.sql): run block by block in the SQL editor on a throwaway project; the three concurrency tests need two editor tabs.
@@ -157,6 +156,13 @@ Applied with [`migrations/004_lock_down_grants.sql`](migrations/004_lock_down_gr
 - **`grant_test.sql`** lists every privilege `anon` or `authenticated` holds in `public`: table privileges, column-level grants, sequences and functions (extension-owned functions are skipped). An **empty result means pass.** Run it after every migration.
 - When a webapp exists, grant access back narrowly, one table and one operation at a time and together with row level security policies. Do not undo this migration wholesale.
 
+## Registration controls (migration 005)
+- **Settings in `app_state`:** `registration_mode` (`open`, `invite` or `closed`; anything else counts as closed), `max_users` (new registrations are refused at this many users; a non-numeric value falls back to 100, never unlimited), `invite_code` (invite mode only; empty means nobody can register), `sending_paused` (anything except `false` pauses sending), `reregister_cooldown_hours` (24).
+- **`banned_telegram_ids`** `(telegram_user_id pk, reason, banned_at)`: ids that can never register. Row level security on, no policies, closed to `anon` and `authenticated`.
+- **`recent_deletions`** `(telegram_user_id pk, deleted_at)`: written by an AFTER DELETE trigger on `users` for every deleted account, and purged hourly by the pg_cron job `purge-recent-deletions` (cooldown plus one hour). Holds a Telegram id for about a day: say so in the privacy note.
+- **Functions** (all executable only by `service_role`): `registration_check`, `ban_telegram_user` (adds the id and returns the account id so the caller can delete it), `unban_telegram_user`, `forgive_deletion`, `user_counts`, `_state_text`. Trigger functions: `enforce_registration_rules` (BEFORE INSERT on `users`: banned, cooldown, closed, full, under one lock) and `record_account_deletion`.
+- Tests: `docs/migrations/005_registration_controls_tests.sql` (82 checks), rollback `005_registration_controls_rollback.sql`.
+
 ## Link tiers and the sustained-fallback rule (migration 006)
 Applied with [`migrations/006_site_expansion.sql`](migrations/006_site_expansion.sql) (safe to run twice, one transaction) and undone by [`migrations/006_site_expansion_rollback.sql`](migrations/006_site_expansion_rollback.sql) (restores the 001 functions exactly; **roll the code back first**).
 - Adds `pending_notifications.link_tier` and `site_health.fallback_runs` (each with a check constraint), recreates `claim_due_notifications` (it also returns `link_tier`; the return type changed, so it is dropped and recreated and its grants are set again) and `record_site_result` (one fourth parameter; the old three-argument version is dropped so a call cannot be ambiguous).
@@ -169,9 +175,5 @@ Applied with [`migrations/007_site_followers.sql`](migrations/007_site_followers
 - **Deploy order:** before the code that calls it; old code never calls it, and new code that finds it missing prints one line and sends no notice.
 - Tests: `docs/migrations/007_site_followers_tests.sql` (three read-only blocks: structure and grants, the answer equals an independent query for every website, no paused user and no repeats) and `grant_test.sql`.
 
-## Registration controls (migration 005)
-- **Settings in `app_state`:** `registration_mode` (`open`, `invite` or `closed`; anything else counts as closed), `max_users` (new registrations are refused at this many users; a non-numeric value falls back to 100, never unlimited), `invite_code` (invite mode only; empty means nobody can register), `sending_paused` (anything except `false` pauses sending), `reregister_cooldown_hours` (24).
-- **`banned_telegram_ids`** `(telegram_user_id pk, reason, banned_at)`: ids that can never register. Row level security on, no policies, closed to `anon` and `authenticated`.
-- **`recent_deletions`** `(telegram_user_id pk, deleted_at)`: written by an AFTER DELETE trigger on `users` for every deleted account, and purged hourly by the pg_cron job `purge-recent-deletions` (cooldown plus one hour). Holds a Telegram id for about a day: say so in the privacy note.
-- **Functions** (all executable only by `service_role`): `registration_check`, `ban_telegram_user` (adds the id and returns the account id so the caller can delete it), `unban_telegram_user`, `forgive_deletion`, `user_counts`, `_state_text`. Trigger functions: `enforce_registration_rules` (BEFORE INSERT on `users`: banned, cooldown, closed, full, under one lock) and `record_account_deletion`.
-- Tests: `docs/migrations/005_registration_controls_tests.sql` (82 checks), rollback `005_registration_controls_rollback.sql`.
+## Related notes
+[[database]] · [[bot]] · [[main]] · [[scheduling]]

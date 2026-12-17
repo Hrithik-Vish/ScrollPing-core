@@ -1,6 +1,6 @@
 # main.py — ScrollPing Orchestrator
 
-**Status:** The full pipeline works end to end for 9 of 10 sites (asurascans, hivetoons, kunmanga, vortexscans, mgeko, manhuaplus.top, flamecomics, comix, tappytoon; see [[site_expansion]]): scrape → compare → queue → update novels → deliver → admin step → close the log row. mangadex is skipped on purpose until its `json` mode is implemented (see [[parsing]]). Covered by [[pytest]] (`tests/test_main.py`, `test_run.py`, `test_site_isolation.py`, `test_mgeko.py`, `test_manhuaplus.py`, `test_flamecomics.py`, `test_comix.py`, `test_tappytoon.py`, `test_json_in_html.py`, `test_link_tiers.py`, `test_site_expansion_db.py`, `test_admin_step.py`, `test_admin_events.py`, `test_outages.py`, `test_pipeline_flow.py`). Users manage their subscriptions through the separate Telegram command handler, see [[bot]]; `main.py` itself only scrapes and sends.
+**Status:** The full pipeline works end to end for 9 of 10 sites (asurascans, hivetoons, kunmanga, vortexscans, mgeko, manhuaplus.top, flamecomics, comix, tappytoon; see [[site_expansion]]): scrape → compare → queue → update novels → deliver → admin step → close the log row. mangadex is skipped on purpose until its `json` mode is implemented (see [[parsing]]). Covered by [[pytest]], mainly `tests/test_main.py` (compile, titles, `process_website`, dispatch), `tests/test_run.py` (the order and failure handling of the steps), `tests/test_pipeline_flow.py` (the whole pipeline over the real fixtures), `tests/test_site_isolation.py`, `tests/test_admin_step.py` and `tests/test_outages.py`; the per-site files are listed in [[pytest]]. Users manage their subscriptions through the separate Telegram command handler, see [[bot]]; `main.py` itself only scrapes and sends.
 
 ## Purpose
 Runs one full cycle: gather what changed on every tracked site → decide who must be told, and when → write that to a delivery queue → advance the novels → deliver what is due → tell the admins about problems → mark the run successful.
@@ -69,14 +69,24 @@ The claim → send loop described in step 10, including the early stop after a p
 - No admin ids (`ADMIN_TELEGRAM_USER_IDS` empty) → one printed line, nothing else.
 - Alerts: for every site the database reports as failing 3+ runs and not yet reported, send [[admin]].`build_alert` to every admin. A site is marked reported only if **at least one admin received it**, so an undelivered alert is tried again next run.
 - Site events: when `events` is given, each one is built by [[admin]].`build_event_message` and sent to every admin by `send_site_events`, once and without retry; one that cannot be built or delivered never stops the others, and only its exception type is printed.
-- Digest: read the "last sent" marker; if [[admin]].`digest_due` says it is time, read the feedback numbers since the previous digest ([[feedback]].`fetch_digest`: `None` without configuration, an "unreachable" marker when the feedback database cannot answer, never an exception), build and send it, and store the marker **only after a successful delivery**. If the marker cannot be read the digest is skipped (a database blip must not cause a duplicate); alerts, which come first, are unaffected.
+- Digest: read the "last sent" marker; if [[admin]].`digest_due` says it is time, read the feedback numbers since the previous digest ([[feedback]].`fetch_digest`: `None` without configuration, an "unreachable" marker when the feedback database cannot answer, never an exception), then build it from the site health rows, the queue numbers, the user counts (`database.get_user_counts`), the per-site novel counts (`database.novel_counts_by_site`) and the feedback numbers, send it, and store the marker **only after a successful delivery**. If the marker cannot be read the digest is skipped (a database blip must not cause a duplicate); alerts, which come first, are unaffected.
 
 **`retry(func, max_attempts, *args)`**
 Generic wrapper: calls `func`, and on any exception sleeps 5 seconds and tries again, up to `max_attempts`. Returns `[]` after the last failure. It can only retry something that raises, which is why [[fetching]].`fetch_html` raises on temporary failures.
 
 **`print_send_summary(summary)`** prints counts only: `telegram: sent=… blocked=… bad_request=… failed=… retried=…`. Never chat ids, titles or message text: the repository is public, and so are its Actions logs.
 
+**`send_site_events(admin_ids, events, now, rules)`** sends each site event of step 11 once, without retry; one that cannot be built or delivered never stops the others, and only the exception type is printed. **`run_outage_notices(results, recorded, rules, now)`** is step 11b (see *Outage notices* above and [[outages]]).
+
+**`merge_summaries(total, summary)`** adds one pass's counts to the run's total (`sent`, `blocked`, `bad_request`, `failed`, `retried`).
+
 `SUPPORTED_MODES = ("html", "html_li_block", "json_in_html")` lives at the top of `main.py`. Adding the `json` mode (MangaDex) later starts with adding it there, plus a parse and compile pair and a branch in `process_website`.
+
+## The sending switch
+`dispatch_queue` first reads `sending_paused_state()`. Only `False` lets it claim and send; `True` (the admin ran `/admin pause`) and `None` (the switch could not be read) both send nothing that run and print one line. Scraping, queueing and the health rows are unaffected. Queue rows that wait more than 24 hours past due expire as always, so a pause longer than a day drops those alerts.
+
+## The dead-man's switch (heartbeat)
+The failure alerts and the daily digest are sent by the scraper itself, so if the scraper stops running altogether nothing would say so. `src/heartbeat.py` lets each clean run ping a monitor that lives somewhere else. Set the environment variable `HEARTBEAT_URL` (an `https://` URL; in GitHub it is the secret `HEARTBEAT_URL` of the `production` environment) and create the matching check at a service such as healthchecks.io: expect one ping per hour, grace period 2 to 3 hours, notify you by email or Telegram. With the variable unset nothing is sent. The URL is a secret: it is never printed, and any ping problem prints only the error class. A run that stops early, crashes or cannot send does not ping, so the monitor notices those too.
 
 ## Known gaps / deferred on purpose
 - **mangadex** is skipped each run (mode not supported yet).
@@ -93,9 +103,3 @@ Generic wrapper: calls `func`, and on any exception sleeps 5 seconds and tries a
 
 ## Related notes
 [[database]] · [[fetching]] · [[parsing]] · [[scheduling]] · [[admin]] · [[telegramMessenger]] · [[bot]] · [[schema]] · [[pytest]] · `sites/*.json`
-
-## The sending switch
-`dispatch_queue` first reads `sending_paused_state()`. Only `False` lets it claim and send; `True` (the admin ran `/admin pause`) and `None` (the switch could not be read) both send nothing that run and print one line. Scraping, queueing and the health rows are unaffected. Queue rows that wait more than 24 hours past due expire as always, so a pause longer than a day drops those alerts.
-
-## The dead-man's switch (heartbeat)
-The failure alerts and the daily digest are sent by the scraper itself, so if the scraper stops running altogether nothing would say so. `src/heartbeat.py` lets each clean run ping a monitor that lives somewhere else. Set the environment variable `HEARTBEAT_URL` (an `https://` URL; in GitHub it is the secret `HEARTBEAT_URL` of the `production` environment) and create the matching check at a service such as healthchecks.io: expect one ping per hour, grace period 2 to 3 hours, notify you by email or Telegram. With the variable unset nothing is sent. The URL is a secret: it is never printed, and any ping problem prints only the error class. A run that stops early, crashes or cannot send does not ping, so the monitor notices those too.

@@ -1,6 +1,6 @@
 # Privacy
 
-This is the text the bot shows in `/start` (to new users) and `/help`, kept here so a landing page can say the same thing. The address below is the one set in `src/bot.py` (`CONTACT_EMAIL`); change both together.
+This is what the bot's privacy note (`PRIVACY_NOTE` in `src/bot.py`) says in `/start` (to new users) and `/help`, kept here so a landing page can say the same thing. The bot words it in the first person ("I store your Telegram id…"); here it is in the third person, with the same claims. The address below is the one set in `src/bot.py` (`CONTACT_EMAIL`); change both together.
 
 **Your data**
 - ScrollPing stores your **Telegram id**, the **novels you follow** and your **settings**.

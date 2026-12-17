@@ -170,15 +170,14 @@ ScrollPing/
 │   ├── fixtures/              # trimmed real captures of all nine sites + real_links.json
 │   └── test_*.py
 ├── docs/                      # notes on each module, schema, deployment, release process, privacy
-│   └── migrations/            # SQL migrations 001 to 007 with rollbacks and test scripts, grant_test.sql, schema_checks.sql
+│   └── migrations/            # SQL migrations 001 to 007 (main database) with rollbacks and test scripts, grant_test.sql, schema_checks.sql
 ├── .env.example               # every environment variable, documented
 ├── .python-version            # 3.12 (what CI and Render use)
 ├── .vscode/tasks.json         # run files/tests inside the dev container
 ├── pytest.ini
 ├── requirements.txt           # runtime packages (scraper and Render)
 ├── requirements-dev.txt       # runtime packages plus pytest
-├── Dockerfile                 # dev container, runs as a non-root user
-└── LICENSE
+└── Dockerfile                 # dev container, runs as a non-root user
 ```
 
 ## Quick start
@@ -208,7 +207,7 @@ Copy `.env.example` to `.env` (git-ignored) and fill it in:
 | `HEARTBEAT_URL` | optional | https URL of a dead-man's-switch monitor, pinged after each clean scraper run |
 | `TELEGRAM_CHAT_ID`, `SMOKE_USER_ID`, `SMOKE_NOVEL_ID` | manual smoke tests only | your own chat id; a real user id and novel id |
 
-**Database.** Create the tables in Supabase with the SQL in [`docs/schema.md`](docs/schema.md), then apply the migrations in order: [`001_v1_burnin.sql`](docs/migrations/001_v1_burnin.sql) (safe to run twice; a database that ran an earlier version of it also needs [`002_raise_attempt_cap.sql`](docs/migrations/002_raise_attempt_cap.sql)), [`003_subscription_rules.sql`](docs/migrations/003_subscription_rules.sql) (follow limits; apply before deploying the code that calls `subscribe_to_novel`), [`004_lock_down_grants.sql`](docs/migrations/004_lock_down_grants.sql) (removes every `anon` and `authenticated` privilege) [`005_registration_controls.sql`](docs/migrations/005_registration_controls.sql) (registration mode, ban list, cooldown) [`006_site_expansion.sql`](docs/migrations/006_site_expansion.sql) (link tiers and the sustained-fallback health rule; apply before deploying the code that sends them) and [`007_site_followers.sql`](docs/migrations/007_site_followers.sql) (who follows a site, for the outage notice; apply before the code that calls it). Run [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) afterwards: an empty result means pass. The rollout order is in [`docs/deployment.md`](docs/deployment.md) and the release routine in [`docs/release-process.md`](docs/release-process.md). In the Supabase Auth settings, turn off public sign-ups: the bot creates users through the admin API, which ignores that switch.
+**Database.** Create the tables in Supabase with the SQL in [`docs/schema.md`](docs/schema.md), then apply the migrations in order: [`001_v1_burnin.sql`](docs/migrations/001_v1_burnin.sql) (safe to run twice; a database that ran an earlier version of it also needs [`002_raise_attempt_cap.sql`](docs/migrations/002_raise_attempt_cap.sql)), [`003_subscription_rules.sql`](docs/migrations/003_subscription_rules.sql) (follow limits; apply before deploying the code that calls `subscribe_to_novel`), [`004_lock_down_grants.sql`](docs/migrations/004_lock_down_grants.sql) (removes every `anon` and `authenticated` privilege) [`005_registration_controls.sql`](docs/migrations/005_registration_controls.sql) (registration mode, ban list, cooldown) [`006_site_expansion.sql`](docs/migrations/006_site_expansion.sql) (link tiers and the sustained-fallback health rule; apply before deploying the code that sends them) and [`007_site_followers.sql`](docs/migrations/007_site_followers.sql) (who follows a site, for the outage notice; apply before the code that calls it). Run [`grant_test.sql`](docs/migrations/grant_test.sql) and [`schema_checks.sql`](docs/migrations/schema_checks.sql) afterwards: an empty result means pass. The rollout order is in [`docs/deployment.md`](docs/deployment.md) and the release routine in [`docs/release-process.md`](docs/release-process.md). The optional `/feedback` command uses a second Supabase project; its tables are described in [`docs/feedback.md`](docs/feedback.md) (the setup SQL was not kept in the repository). In the Supabase Auth settings, turn off public sign-ups: the bot creates users through the admin API, which ignores that switch.
 
 **Run the scraper** (one pass, meant for a schedule):
 
@@ -234,7 +233,7 @@ Step by step, with the caveats: [`docs/deployment.md`](docs/deployment.md).
 ## Testing
 
 ```bash
-python -m pytest            # 2531 passed, 10 skipped
+python -m pytest            # 2535 passed, 10 skipped
 ```
 
 - No real credentials are needed: `tests/conftest.py` sets dummy values and every external call (HTTP, Supabase, Telegram) is faked.
@@ -314,7 +313,7 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 - mgeko sub-chapters of 10 or more (`26-10`) compare as `26.1`.
 - comix.li's first page reaches back only a few hours (about 6 at the time it was added; the run log prints it), so a scraper outage longer than that can miss chapters there.
 - tappytoon.com shows no chapter number, only that a comic has a new chapter. It alerts only for a comic the site shows as released in the last day, and after a scraper outage of more than a day the next release sends one alert, not one per missed chapter.
-- Messages do not word themselves by link kind yet (a title-page link still reads like a chapter link); see [`docs/site_expansion.md`](docs/site_expansion.md).
+- A tappytoon comic only gets a stored chapter count once the site shows it as released. Until then it counts toward the limit of novels not yet seen (10 by default), so following more than ten unreleased tappytoon comics at once is refused; see [`docs/site_expansion.md`](docs/site_expansion.md).
 - A queued alert that cannot be delivered for 24 hours expires (it is marked dead, not retried forever).
 - The queue can only deliver what it was told about: a chapter that appears and disappears between two runs is never seen.
 
@@ -346,14 +345,14 @@ Columns the code uses (the full SQL, row level security and the cron jobs are in
 - [x] GitHub Actions CI, a scheduled scraper workflow and a Render-hosted bot with a health endpoint
 - [x] Database-enforced follow limits, permission lockdown, registration controls with `/admin`
 - [x] Security audit (35 findings) fixed and released
-- [x] A 1,600+ test suite, SQL function tests, manual smoke tests and a read-only preview tool
+- [x] A `/feedback` command (bug, idea, website request, other) with its own database and a feedback section in the daily digest
+- [x] A 2,500+ test suite, SQL function tests, manual smoke tests and a read-only preview tool
 - [x] Live burn-in on real accounts and real sites
 
 **Now**
 - [ ] Final checks before the public release
 
 **Next (V1 and later)**
-- [ ] A `/feedback` command so users can send feedback
 - [ ] MangaDex (JSON mode), including a way past the browser verification
 - [ ] Unlock times for hive and vortex (if the sites ever expose them)
 - [ ] A separate free-tier Supabase project (or table) for logs: skipped links, per-site failures, errors

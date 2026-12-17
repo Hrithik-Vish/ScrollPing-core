@@ -11,7 +11,7 @@ Notes on each part of the project, written to be read in any order. The [project
 | What one scraper run does, step by step | [main](main.md) |
 | How pages are fetched, and which errors are retried | [fetching](fetching.md) |
 | How a page becomes chapter items, titles and lock state; the rules file | [parsing](parsing.md) |
-| The four sites added in Dec 2026, link tiers, the jump guard and what is still to do | [site_expansion](site_expansion.md) |
+| The four sites added in Dec 2026, link tiers, the jump guard, the message pass and what is still to do | [site_expansion](site_expansion.md) |
 | Who is alerted when (early access, tiers, due times) | [scheduling](scheduling.md) |
 | How messages are built, split, sent and retried | [telegramMessenger](telegramMessenger.md) |
 | The Telegram commands, registration control and `/admin` | [bot](bot.md) |
@@ -29,7 +29,7 @@ Notes on each part of the project, written to be read in any order. The [project
 
 ## SQL migrations
 
-[`migrations/`](migrations) holds every migration with its rollback and its test script. Apply them in order, then run `grant_test.sql` and `schema_checks.sql` (an empty result means pass). These are for the main database; the separate feedback database has its own set in [`migrations/feedback/`](migrations/feedback) (see [feedback](feedback.md)).
+[`migrations/`](migrations) holds every migration with its rollback and its test script. Apply them in order, then run `grant_test.sql` and `schema_checks.sql` (an empty result means pass). These are for the main database only. The separate feedback database has no migration files in the repository: it was created by hand and its SQL was not kept, so if you ever need it again, generate it from the live project (see [feedback](feedback.md)).
 
 | File | What it adds |
 |---|---|
